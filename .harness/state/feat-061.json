@@ -1,0 +1,26 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-11-30T23:48:22.601Z\",\"commit\":\"6697308\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":882,\"log\":\".harness/logs/feat-061/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":145106,\"log\":\".harness/logs/feat-061/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":398223,\"log\":\".harness/logs/feat-061/03-layer-3-system-confirmation.log\"}]}",
+  "clarifications": [
+    {
+      "question": "How does harness-upgrade decide that an adopter's .gitignore ignores .env?",
+      "answer": "git check-ignore --no-index -q .env run in the adopter root, so the answer comes from git's own rules (any .gitignore, info/exclude, global excludes) whether or not .env exists or is tracked. Outside a git repository the check is skipped and nothing is printed.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Where and how is the hint shown?",
+      "answer": "As report.envNotIgnored in the upgrade report, printed in the closing section next to the check-arch hint with the three lines to add (.env, .env.*, !.env.example). It never changes the exit code and never writes .gitignore, which is adopter-owned.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Does ignoring .env.* hide anything lanes or the harness need?",
+      "answer": "It also ignores .env.lane, which feat-057 already ignores through info/exclude, and any .env.local style files; .env.example stays tracked through the negation, so a project can still commit a template of its variables.",
+      "source": "docs/USAGE.md"
+    },
+    {
+      "question": "Does this repository's own .gitignore change?",
+      "answer": "No: the declaration is about templates/gitignore (new adopters) and the upgrade hint (existing ones); this repository has no .env. Its .gitignore is instance-owned and stays as is.",
+      "source": ".harness/manifest.json"
+    }
+  ]
+}
