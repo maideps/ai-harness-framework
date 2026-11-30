@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   checkChainsWithoutArch,
+  envNotIgnored,
   migrateLegacySelfTests,
   missingHarnessScripts,
   missingMakeTargets,
@@ -415,6 +416,44 @@ test("harness-upgrade: refreshes the shipped skills and never touches a project 
     // The older copy is in the backup, as for every other surface the upgrade overwrites.
     const backup = readFileSync(path.join(root, ".harness", "backups", report.backup.id, "manifest.json"), "utf8");
     assert.match(backup, /skills\/verification\/SKILL\.md/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---- feat-061: new adopters ignore .env; upgrades report an adopter that does not ----
+
+function gitAdopter(gitignore) {
+  const root = adopter();
+  if (gitignore !== null) write(root, ".gitignore", gitignore);
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  return root;
+}
+
+test("harness-upgrade: reports, without failing or editing, an adopter whose git does not ignore .env (feat-061)", () => {
+  const root = gitAdopter("node_modules/\n");
+  try {
+    const before = readFileSync(path.join(root, ".gitignore"), "utf8");
+    const cli = spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), root], { encoding: "utf8" });
+    assert.equal(cli.status, 0, `${cli.stdout}${cli.stderr}`);
+    assert.match(cli.stdout, /Your \.gitignore does not ignore \.env/);
+    for (const line of [".env", ".env.*", "!.env.example"]) assert.match(cli.stdout, new RegExp(`^    ${line.replace(/[.*!]/g, (c) => `\\${c}`)}$`, "m"));
+    assert.equal(readFileSync(path.join(root, ".gitignore"), "utf8"), before, ".gitignore is adopter-owned and never edited");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: says nothing about .env once it is ignored, or outside git (feat-061)", () => {
+  let root = gitAdopter("node_modules/\n.env\n");
+  try {
+    assert.equal(upgrade(root).envNotIgnored, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  root = adopter();
+  try {
+    assert.equal(envNotIgnored(root), false, "not a git repository: nothing to ask");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

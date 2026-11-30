@@ -4014,3 +4014,26 @@ test("lint: AGENTS.md must tell agents to load skills with npm run skill (feat-0
     cleanup(root);
   }
 });
+
+// ---- feat-061: new adopters ignore .env, so lanes copy it ----------------------
+
+test("templates/gitignore: ignores .env and .env.* but not .env.example, and lane-new copies .env (feat-061)", () => {
+  const root = gitFeatureFixture([{ id: "feat-001", state: "planned", dependencies: [], layers: [] }]);
+  const lane = laneWorktreePathFor(root, "feat-001");
+  try {
+    write(root, ".gitignore", readFileSync(path.resolve(path.dirname(RUNNER), "..", "templates", "gitignore"), "utf8"));
+    commitAll(root, "shipped gitignore");
+    const ignored = (file) => spawnSync("git", ["check-ignore", "--no-index", "-q", file], { cwd: root }).status === 0;
+    assert.ok(ignored(".env"));
+    assert.ok(ignored(".env.local"));
+    assert.ok(!ignored(".env.example"), ".env.example stays tracked as the template of the variables");
+
+    write(root, ".env", "SECRET=1\n");
+    const result = run(root, "lane-new", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Copied \.env from the main checkout/);
+    assert.equal(readFileSync(path.join(lane, ".env"), "utf8"), "SECRET=1\n");
+  } finally {
+    cleanupLane(root, lane);
+  }
+});

@@ -7,6 +7,7 @@
 //
 //   node scripts/harness-upgrade.mjs <adopter-dir>
 
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -289,6 +290,18 @@ export function checkChainsWithoutArch(root) {
   return lacking;
 }
 
+// .gitignore is adopter-owned, so the upgrade never edits it. Since feat-061 new adopters ignore
+// .env (lanes copy an ignored .env, feat-057); report an existing adopter whose git does not,
+// with the lines to add. Outside a git repository there is nothing to ask.
+export const ENV_IGNORE_LINES = [".env", ".env.*", "!.env.example"];
+
+export function envNotIgnored(root) {
+  const inRepo = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
+  if (inRepo.error || inRepo.status !== 0) return false;
+  const ignored = spawnSync("git", ["check-ignore", "--no-index", "-q", ".env"], { cwd: root });
+  return ignored.status !== 0;
+}
+
 // The shipped skill packs are CORE ("never modify the shipped skills"), but skills/ also holds
 // the adopter's own project skills, so only the folders the manifest names are refreshed
 // (feat-026). The list comes from the manifest because, run from inside an adopter, the harness
@@ -357,6 +370,7 @@ export function upgrade(root, { dryRun = false } = {}) {
   report.missingScripts = missingHarnessScripts(root);
   report.missingMakeTargets = missingMakeTargets(root);
   report.checkWithoutArch = checkChainsWithoutArch(root);
+  report.envNotIgnored = envNotIgnored(root);
   const progressFile = ["PROGRESS.md", "progress.md", "claude-progress.md"]
     .map((name) => path.join(root, name))
     .find(existsSync);
@@ -427,6 +441,10 @@ function main() {
   if (report.checkWithoutArch.length > 0) {
     console.log("  The full check now runs the architecture rules after lint (feat-040) — yours does not yet:");
     for (const { surface, fix } of report.checkWithoutArch) console.log(`    ${surface}: ${fix}`);
+  }
+  if (report.envNotIgnored) {
+    console.log("  Your .gitignore does not ignore .env, so lanes will not copy it and a commit could pick it up (feat-061). Add:");
+    for (const line of ENV_IGNORE_LINES) console.log(`    ${line}`);
   }
   if (report.legacyProgress) {
     console.log("  PROGRESS.md predates the generated dashboard — move its sessions to progress/ with:");
