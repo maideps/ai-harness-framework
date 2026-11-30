@@ -10,6 +10,11 @@
 # Node projects
 node_modules/
 
+# Secrets: never tracked. Lanes copy an ignored .env into each new worktree (feat-057, feat-061).
+.env
+.env.*
+!.env.example
+
 # Windows reserved device names (shell redirect artifacts)
 nul
 NUL

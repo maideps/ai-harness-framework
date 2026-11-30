@@ -1064,7 +1064,7 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Decision:**
 - `lane-new` reserves the lowest free block of 10 ports from 4100 (or the manifest's `lanePortBase`) in `harness-lane-ports.json` in `git rev-parse --git-common-dir`, and writes `.env.lane` with `HARNESS_LANE`, `HARNESS_PORT_BASE` and `HARNESS_DB_SUFFIX`. Blocks never overlap; `lane-land` and `lane-drop` release them, and the next `lane-new` reclaims blocks whose branch is gone.
 - `.env.lane` is ignored through the common `info/exclude` file, which applies to every worktree without editing the project's `.gitignore` (an instance file the harness does not own).
-- A main-checkout `.env` is copied into a new lane only when git ignores it there; otherwise `lane-new` explains why it did not copy it.
+- A main-checkout `.env` is copied into a new lane only when git ignores it there; otherwise `lane-new` explains why it did not copy it. Since feat-061 the shipped `templates/gitignore` ignores `.env` and `.env.*` (except `.env.example`), and `harness-upgrade` reports an adopter whose git does not.
 **Alternatives considered:**
 - A registry file in the working tree, committed or gitignored — rejected: committed, it would conflict between lanes; gitignored, each worktree would have its own copy and could not see the others' blocks.
 - Pick free ports by probing the OS — rejected: a port free now may be taken by the time the server starts, and a probe cannot tell which lane owns which port.

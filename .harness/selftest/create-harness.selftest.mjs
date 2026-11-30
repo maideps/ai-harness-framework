@@ -400,3 +400,25 @@ test("adopt: other stacks and an existing CI workflow get no setup-python step",
     cleanup(existingRoot);
   }
 });
+
+test("create-harness: a new project ignores .env and .env.*, not .env.example; an existing .gitignore is kept (feat-061)", () => {
+  const root = fixture("env-ignore");
+  try {
+    adopt(root);
+    spawnSync("git", ["init", "-q"], { cwd: root });
+    const ignored = (file) => spawnSync("git", ["check-ignore", "--no-index", "-q", file], { cwd: root }).status === 0;
+    assert.ok(ignored(".env"));
+    assert.ok(ignored(".env.local"));
+    assert.ok(!ignored(".env.example"));
+  } finally {
+    cleanup(root);
+  }
+  const existing = fixture("env-ignore-existing");
+  try {
+    writeFileSync(path.join(existing, ".gitignore"), "dist/\n", "utf8");
+    adopt(existing, { skipExisting: true }); // as the create-harness CLI always calls it
+    assert.equal(readFileSync(path.join(existing, ".gitignore"), "utf8"), "dist/\n", "create-harness never overwrites a .gitignore");
+  } finally {
+    cleanup(existing);
+  }
+});
