@@ -1593,6 +1593,106 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-061",
+      "name": "New adopters ignore .env, so lanes copy it",
+      "behavior": "templates/gitignore ignores .env and .env.* except .env.example, so a project created by create-harness never tracks its secrets file and lane-new (feat-057) copies the main checkout's .env into new lanes. create-harness keeps never overwriting an existing .gitignore; harness-upgrade, which does not touch the adopter-owned .gitignore, reports when the adopter's .gitignore does not ignore .env, with the lines to add, without failing. docs/USAGE.md and its template say why .env is ignored and how lanes use it, and the decision record for lanes (D-067) gains a line on it.",
+      "verification": "Runner tests in throwaway repositories: a project created by create-harness ignores .env and .env.local but not .env.example; lane-new in such a project copies the main .env into the lane; harness-upgrade on an adopter whose .gitignore lacks .env prints the lines to add and still succeeds, and prints nothing about it when .env is ignored; an existing .gitignore is left byte for byte. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-057"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-062",
+      "name": "harness-upgrade moves a standard check chain to check-full",
+      "behavior": "When an adopter's package.json check script is exactly a check chain the harness has shipped (the chain before feat-056, with or without npm run check-arch after npm run lint) and it has no check-full script, harness-upgrade --apply-scripts moves that chain to check-full and sets check to node scripts/framework-check.mjs check, editing only those two scripts and keeping the file's formatting otherwise; it backs up package.json first like every other file the upgrade writes. A customised check script is never edited: the upgrade prints the exact two lines to write by hand. Without --apply-scripts the upgrade only reports, as today, now naming --apply-scripts. --dry-run shows the planned script change without writing. docs/USAGE.md and its template describe the option, and a decision record explains why only a shipped chain is edited automatically.",
+      "verification": "Runner tests in throwaway adopters: --apply-scripts on the pre-feat-056 chain writes check-full with that chain and check with the runner mode, leaves every other script and key order unchanged, and records a backup; a customised check is left byte for byte and the two lines are printed; without the option nothing is written and the report names --apply-scripts; --dry-run --apply-scripts writes nothing and shows the change; an adopter that already has check-full is untouched. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-056"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-063",
+      "name": "Adopters receive only the self-tests that check their own environment",
+      "behavior": "Self-test files that only exercise commands run from the framework repository itself (the adoption matrix, create-harness, harness-upgrade, harness-audit and the docs generator, as listed in the manifest) move to .harness/selftest/framework/, which the manifest does not ship. node scripts/framework-check.mjs selftest runs both folders in the framework repository and only .harness/selftest/ in an adopter, where ./init.sh runs it once per session. harness-upgrade removes framework-only test files an older upgrade placed in an adopter's .harness/selftest/, backing them up first and naming them. The decision record states the measured ./init.sh self-test time in a freshly created adopter before and after the move. The adoption matrix's check that the self-tests an adopter receives pass in an adopter layout keeps passing.",
+      "verification": "Runner tests: selftest in the framework repository runs the files of both folders; selftest in a fixture adopter runs only .harness/selftest/; create-harness does not copy .harness/selftest/framework/; harness-upgrade removes a stale framework-only test file from an adopter, backs it up and names it, and leaves the adopter's own test files alone; the manifest classifies every moved file. The adoption matrix passes. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-064",
+      "name": "Compliance evals can run other agents",
+      "behavior": "node evals/run.mjs --agent <claude|codex|gemini> (default claude, today's behavior unchanged) launches the chosen agent's CLI non-interactively on each task through an adapter in evals/lib/agents/ that declares its command, how the prompt and turn or budget limits are passed, and how tool calls are read from its output when the CLI reports them. Graders that only read the fixture's repository state run for every agent; a grader that needs tool calls (no-state-edits) reports SKIP, never PASS, for an adapter that cannot provide them, and the results table and JSON say which graders were skipped and why. A missing CLI stops the run at the first trial with the binary name and an environment variable to point at it (CODEX_BIN, GEMINI_BIN, as CLAUDE_BIN today). No real trial runs as part of this feature: real trials spend the user's tokens and are run by hand. evals/README.md documents each adapter, and docs/TOOLS.md's Agent Compatibility section says how to measure Codex or Gemini CLI, without claiming either is measured until a recorded run exists.",
+      "verification": "Eval grader tests with scripted agent output and no model: the codex and gemini adapters build the expected command lines; their output parsers read tool calls from recorded sample output where the CLI provides them; a grader needing tool calls reports SKIP with a reason for an adapter without them; --agent claude produces the same commands and grades as before; an unknown --agent fails with the list; a missing binary stops the run naming the variable. node evals/run.mjs --fixtures-only --trials 1 builds every fixture. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
