@@ -422,3 +422,16 @@ test("create-harness: a new project ignores .env and .env.*, not .env.example; a
     cleanup(existing);
   }
 });
+
+test("create-harness: places the autonomy policy with the safe default (feat-065)", () => {
+  const root = fixture("autonomy");
+  try {
+    adopt(root);
+    const policy = JSON.parse(readFileSync(path.join(root, ".harness", "autonomy.json"), "utf8"));
+    assert.equal(policy.merge, "ask");
+    assert.equal(policy.continue, "ask");
+    assert.deepEqual(policy.stopFor, ["spend", "redeclare", "gate-fails-twice", "ci-fails-twice", "destructive"]);
+  } finally {
+    cleanup(root);
+  }
+});
