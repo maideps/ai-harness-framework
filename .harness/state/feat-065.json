@@ -1,0 +1,36 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-01T13:38:08.983Z\",\"commit\":\"19f663d\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":753,\"log\":\".harness/logs/feat-065/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":137288,\"log\":\".harness/logs/feat-065/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":380518,\"log\":\".harness/logs/feat-065/03-layer-3-system-confirmation.log\"}]}",
+  "clarifications": [
+    {
+      "question": "What happens when .harness/autonomy.json is missing?",
+      "answer": "The policy is the safe default (merge ask, continue ask, every stop): npm run pr opens the pull request and does not enable auto-merge, and the brief says the policy is the default. create-harness and harness-upgrade place the template when the file is missing, like quality.json.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Which branch is the default one, and how is the base of the pull request chosen?",
+      "answer": "The branch origin/HEAD names, else master, else main, whichever exists locally or on origin. npm run pr refuses to run on it, and opens the pull request against it.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What title and body does npm run pr use?",
+      "answer": "The latest session note under progress/: the title is the part of its heading after the second dash (### Session NNN — date — Title), the body is every line after the heading. Without a session note it falls back to the last commit's subject and body. The body is passed to gh through a file, never on the command line.",
+      "source": "progress/110-2026-11-30.md"
+    },
+    {
+      "question": "How is an existing pull request detected, and what if it is closed?",
+      "answer": "gh pr view <branch> --json number,url,state: an OPEN one is reused (its URL printed, nothing created); a closed or merged one, or none, means a new pull request is created.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How do tests replace gh?",
+      "answer": "GH_BIN overrides the binary; when it names a .mjs or .js file the runner starts it with the current Node, so a stub script works the same on every platform without a shell.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "What happens when the push fails?",
+      "answer": "npm run pr stops with a failure naming git push's error and does not touch gh: no pull request can be opened for a branch the remote does not have. Missing gh or a refused auto-merge, by contrast, leave what was done in place and exit 0 with a message.",
+      "source": "feature_list.json"
+    }
+  ]
+}
