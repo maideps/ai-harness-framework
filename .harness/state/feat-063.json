@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-01T01:11:27.594Z\",\"commit\":\"cb26085\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":967,\"log\":\".harness/logs/feat-063/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":148713,\"log\":\".harness/logs/feat-063/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":389570,\"log\":\".harness/logs/feat-063/03-layer-3-system-confirmation.log\"}]}",
+  "clarifications": [
+    {
+      "question": "How does selftest find the smoke tests versus the full suite?",
+      "answer": "By file name in .harness/selftest/: *.smoke.mjs files are the smoke test, *.selftest.mjs files are the rest. selftest runs the smoke files; selftest --full runs both kinds in one node --test call. Both kinds ship, since .harness/selftest/ is CORE, so an adopter can run the full suite on demand.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Which commands run which suite?",
+      "answer": "In this repository the test layer keeps running the full suite, as today (runSelfTests with full). In an adopter, verify-chain (./init.sh) runs the smoke test; node scripts/framework-check.mjs selftest runs the smoke test and selftest --full the full suite. Any other option fails with the usage line.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Does default node --test discovery pick up the smoke file as a product test?",
+      "answer": "No: node --test discovers *.test.mjs, test-*.mjs and files in test directories; neither .smoke.mjs nor .selftest.mjs matches, which is why the existing suffix was chosen (feat-029). The existing discovery test is extended to cover the smoke file.",
+      "source": "docs/USAGE.md"
+    },
+    {
+      "question": "What does the smoke test check exactly, and how fast must it be?",
+      "answer": "Node version at least the one .nvmrc names (major), git on the path, and in a temporary repository: a commit, git worktree add and remove, a hook run through core.hooksPath (chmod applied), a file written by the runner (a state shard via activate) that has LF endings, path.join and a relative-path round trip on the platform, and the runner's lint:progress-log and check-arch on a minimal fixture. It must stay small; the decision record states its measured time next to the full suite's.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Where does the adoption matrix keep full coverage?",
+      "answer": "Its one adopter self-test run (scripts/adoption-matrix.mjs, the selftest cell) passes --full, so CI still proves the full suite passes in an adopter layout.",
+      "source": "scripts/adoption-matrix.mjs"
+    }
+  ]
+}

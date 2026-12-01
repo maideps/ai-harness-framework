@@ -225,7 +225,9 @@ To change the harness rather than use it, run its own checks from a clone of thi
 git clone https://github.com/maideps/ai-harness-framework.git
 cd ai-harness-framework
 ./init.sh           # verify the environment is healthy
-make check          # full verification; or: npm run check (make and npm forms are 1:1 mirrors)
+make check          # verification scoped to the change; or: npm run check (make and npm forms are 1:1 mirrors)
+make check-full     # every layer, whatever changed; or: npm run check-full
+node scripts/framework-check.mjs selftest --full   # the full harness self-test suite
 make help           # all available commands; or: npm run help
 ```
 
