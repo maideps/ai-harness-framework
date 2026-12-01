@@ -11,6 +11,7 @@ import {
   getInstallCommand,
   getVerifyChain,
   resolveLayer,
+  resolveQualityPreset,
 } from "../../scripts/stack-detect.mjs";
 
 function fixture(files) {
@@ -216,6 +217,40 @@ test("resolveLayer: python lockfiles select uv and poetry runners", () => {
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;
     rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+// #113: the coverage preset must probe and run pytest-cov in the same environment as the
+// test layer, or a uv/Poetry/venv project SKIPs coverage (or runs it outside its environment).
+test("resolveQualityPreset: python coverage uses the uv, poetry and .venv runners (#113)", () => {
+  const bin = mkdtempSync(path.join(os.tmpdir(), "cw-python-runners-"));
+  const originalPath = process.env.PATH;
+  for (const name of ["uv", "poetry"]) {
+    const executable = path.join(bin, process.platform === "win32" ? `${name}.cmd` : name);
+    writeFileSync(executable, process.platform === "win32" ? "@exit /b 0\n" : "#!/bin/sh\nexit 0\n", "utf8");
+    if (process.platform !== "win32") chmodSync(executable, 0o755);
+  }
+  process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ""}`;
+  const args = "-m pytest -q --cov=src --cov-report=term --cov-report=json:.harness/quality/coverage.json";
+  try {
+    for (const [lockfile, runner] of [["uv.lock", "uv run"], ["poetry.lock", "poetry run"]]) {
+      const root = fixture({ "pyproject.toml": "[project]\nname = \"x\"\n", "src/app.py": "", [lockfile]: "" });
+      const preset = resolveQualityPreset("python", "coverage", root);
+      assert.equal(preset.skip, "", lockfile);
+      assert.equal(preset.cmd, `${runner} python ${args}`);
+      rmSync(root, { recursive: true, force: true });
+    }
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+    rmSync(bin, { recursive: true, force: true });
+  }
+
+  if (process.platform !== "win32") {
+    const root = fixture({ "pyproject.toml": "[project]\nname = \"x\"\n", "src/app.py": "" });
+    addPythonStub(root);
+    assert.equal(resolveQualityPreset("python", "coverage", root).cmd, `"./.venv/bin/python" ${args}`);
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

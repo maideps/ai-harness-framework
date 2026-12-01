@@ -273,7 +273,7 @@ Each gate runs one command, reads one number from it, and fails when the number 
 | Stack | Command | Number read |
 |---|---|---|
 | node | your `coverage` script in `package.json` (c8, vitest, jest, `node --experimental-test-coverage`) | the `All files \| <n>` row |
-| python | `pytest --cov=src` (or `--cov=.`), needs `pytest-cov` | `totals.percent_covered` in the JSON report |
+| python | `pytest --cov=src` (or `--cov=.`) through the same `uv run`, `poetry run` or `.venv` runner as the test layer, needs `pytest-cov` there | `totals.percent_covered` in the JSON report |
 | go | `go test -coverprofile` + `go tool cover -func` | the `total: (statements)` line |
 | rust | `cargo llvm-cov --json --summary-only`, needs `cargo-llvm-cov` | `data.0.totals.lines.percent` |
 

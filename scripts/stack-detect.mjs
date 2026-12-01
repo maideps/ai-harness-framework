@@ -296,12 +296,15 @@ export function resolveQualityPreset(runtime, gate, cwd = ".") {
       return { cmd: script.trim(), metric: { pattern: "all files\\s*\\|\\s*([\\d.]+)" }, skip: "" };
     }
     case "python": {
-      const py = pythonInterpreter();
-      if (!py) return none("python interpreter not found");
-      if (!toolAvailable(`${py} -c "import pytest_cov"`)) return none("pytest-cov is not installed");
+      // Probe and run pytest-cov in the project's environment, like the test layer (#113).
+      const runner = pythonRunner(cwd);
+      if (runner.kind === "global" && !runner.python) return none("python interpreter not found");
+      if (!pythonRunnerAvailable(runner, cwd)) return none(`${runner.kind} is not installed`);
+      const python = runner.kind === "uv" ? "uv run --no-sync python" : runner.python;
+      if (!toolAvailable(`${python} -c "import pytest_cov"`, cwd)) return none("pytest-cov is not installed");
       const source = existsSync(path.join(cwd, "src")) ? "src" : ".";
       return {
-        cmd: `${py} -m pytest -q --cov=${source} --cov-report=term --cov-report=json:${report}.json`,
+        cmd: `${runner.python} -m pytest -q --cov=${source} --cov-report=term --cov-report=json:${report}.json`,
         metric: { file: `${report}.json`, path: "totals.percent_covered" },
         skip: "",
       };
