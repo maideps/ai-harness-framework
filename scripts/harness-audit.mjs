@@ -14,6 +14,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { optionalComponentFor } from "./create-harness.mjs";
+
 // A layer package.json may legitimately replace (lint, typecheck, test, build — the layers
 // with a harness self-check baked into framework-check.mjs's own implementation of that
 // mode, docs/ARCHITECTURE.md's documented customization point). Dropping the harness's own
@@ -42,6 +44,24 @@ export function missingSelfChecks(root) {
   });
 }
 
+// Which copy-kind template destinations are in place. An optional component's templates
+// (manifest.optionalComponents) count only once the component is active, i.e. one of its
+// destinations exists: create-harness places none of them unless asked (--with), so a plain
+// adopter is not missing them (#96).
+export function templatePlacement(root, manifest) {
+  const entries = (manifest.templates ?? []).filter((entry) => typeof entry !== "string" && !entry.keep);
+  const present = (entry) => existsSync(path.join(root, entry.to));
+  const active = new Set(entries.filter(present).map((entry) => optionalComponentFor(manifest, entry.to)).filter(Boolean));
+  const placed = [];
+  const missing = [];
+  for (const entry of entries) {
+    const component = optionalComponentFor(manifest, entry.to);
+    if (component && !active.has(component)) continue;
+    (present(entry) ? placed : missing).push(entry.to);
+  }
+  return { placed, missing };
+}
+
 export function audit(root) {
   const report = { manifest: false, coverage: false, templatesPlaced: [], templatesMissing: [], skills: false };
   const runner = path.join(root, "scripts", "framework-check.mjs");
@@ -57,14 +77,9 @@ export function audit(root) {
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     const manifestCheck = run(["manifest"]);
     report.manifest = (manifestCheck.status ?? 1) === 0;
-    for (const entry of manifest.templates ?? []) {
-      if (typeof entry === "string" || entry.keep) continue;
-      if (existsSync(path.join(root, entry.to))) {
-        report.templatesPlaced.push(entry.to);
-      } else {
-        report.templatesMissing.push(entry.to);
-      }
-    }
+    const { placed, missing } = templatePlacement(root, manifest);
+    report.templatesPlaced = placed;
+    report.templatesMissing = missing;
   }
   const archCheck = run(["check-arch"]);
   report.coverage = (archCheck.status ?? 1) === 0;

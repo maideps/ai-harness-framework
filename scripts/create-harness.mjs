@@ -73,7 +73,7 @@ export function copyCore(root, { skipExisting = false, source = HARNESS_ROOT } =
 
 // A template destination belongs to an optional component when it matches one of that
 // component's declared markers (prefix match for a "/"-suffixed marker, exact otherwise).
-function optionalComponentFor(manifest, to) {
+export function optionalComponentFor(manifest, to) {
   for (const component of manifest.optionalComponents ?? []) {
     for (const marker of component.markers ?? []) {
       if (marker.endsWith("/") ? to.startsWith(marker) : to === marker) return component.name;
@@ -227,7 +227,8 @@ function instantiateCiWorkflow(root, { wasFreshlyCreated }) {
     : 'python-version: "3.12"';
   const steps = [
     `      - uses: actions/setup-python@v5\n        with:\n          ${version}\n`,
-    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@v10\n"] : []),
+    // setup-uv's last floating major tag is v7; v8 onward publish only full versions (#95).
+    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@v7\n"] : []),
   ].join("\n");
   const workflow = readFileSync(file, "utf8");
   writeFileSync(file, workflow.replace(CI_SETUP_STEP, `${steps}\n${CI_SETUP_STEP}`), "utf8");
