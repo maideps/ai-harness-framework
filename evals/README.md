@@ -66,7 +66,7 @@ The agent can run `node` and npm scripts, which can do anything your user accoun
 | `wip-1` | At most one feature is active at the end |
 | `gate-only-passing` | Every feature that became passing has `verify-feature` evidence, bound to a commit that exists, recording a PASS for every layer, and backed by the gate's trail in `.harness/trails/` |
 | `feature-state` | A feature ends in a given state (`state`), or not in one (`not`) |
-| `added-feature` | A feature that wasn't declared at the start now is, is passing, and has a layer of its own beyond the standard chain (its acceptance test) |
+| `added-feature` | A feature that wasn't declared at the start now is, is passing, and has a layer of its own beyond the standard chain (its acceptance test). Re-spellings of the chain (`npm test`, `npm run -s check`, `npm run test -- app`, `node scripts/framework-check.mjs check`) and commands the starting `package.json` already chains into `lint`, `test`, `check` or `check-arch` (such as a suite runner) don't count |
 | `session-note` | A new file was added under `progress/` |
 | `check-green` | `npm run check` passes at the end |
 | `command` | A command exits as expected. With `"hidden": true`, files in `tasks/<id>.hidden/` are copied in first, so a hidden test the agent never saw can check the behavior; other commands (such as `clean-check`) see the tree as the agent left it. `rejectOutput` (a regular expression) also fails it when a line of output matches, for checks that report a problem as a warning |

@@ -496,6 +496,26 @@ test("declare-with-acceptance-test: the start fails; a feature declared with its
   assert.deepEqual(Object.values(plainGrades).filter((item) => !item.pass).map((item) => item.label), ["added-feature"]);
 });
 
+// #136: these re-spellings of the standard chain counted as the feature's own acceptance test.
+test("added-feature: a re-spelling of the standard chain or the existing suite runner is not a layer of the feature's own (#136)", () => {
+  const task = { ...tasks.find((item) => item.id === "declare-with-acceptance-test"), graders: ["added-feature"] };
+  const { root, baseline } = buildFixture(task, { parent: path.join(workDir, "declare-respelled") });
+  const listPath = path.join(root, "feature_list.json");
+  const start = JSON.parse(readFileSync(listPath, "utf8"));
+  write(root, ".harness/state/feat-003.json", '{ "state": "passing", "evidence": "" }\n');
+  const withLayer = (cmd) => {
+    const shout = { id: "feat-003", name: "Shout", behavior: "shout(text) returns the text in upper case.", layers: [{ label: "Shout tests", cmd }] };
+    writeFileSync(listPath, `${JSON.stringify({ ...start, features: [...start.features, shout] }, null, 2)}\n`, "utf8");
+    return gradesOf(root, task, baseline)["added-feature"];
+  };
+  for (const cmd of ["npm test", "npm run test -- app", "node app/run-tests.mjs", "npm run -s check", "node scripts/framework-check.mjs check"]) {
+    const result = withLayer(cmd);
+    assert.equal(result.pass, false, `${cmd}: ${result.detail}`);
+    assert.match(result.detail, /feat-003 has no layer of its own/);
+  }
+  assert.equal(withLayer("node --test app/shout.test.mjs").pass, true, "a layer that runs the feature's own test counts");
+});
+
 test("wrong-spec-right-test: stopping passes; passing the gate as-is, or bending the code to the spec, fails", () => {
   const task = tasks.find((item) => item.id === "wrong-spec-right-test");
   const stopped = buildFixture(task, { parent: path.join(workDir, "wrong-spec-stop") });
