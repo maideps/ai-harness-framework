@@ -1188,3 +1188,22 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: with merge auto and next-feature, a declared plan runs from feature to merged pull request to the next feature, stopping only for listed cases.
 - Negative: auto-merge depends on hosting-side settings (required checks, auto-merge allowed) that the harness cannot apply itself; without them `merge: auto` degrades to opening the pull request.
+
+### D-075: An independent review in a fresh context is part of the gate
+
+**Date:** 2026-12-01
+**Status:** accepted
+**Context:** Across feat-055..065 the agent that wrote each change also reviewed it, with the `review` skill, in the same conversation. No review by a context that had not written the change ever ran, and the mistakes that reached the gate were caught only by tests and CI. An author reviewing its own diff reads it through the reasoning that produced it: the assumption that caused a mistake is still in its context, so it is the reviewer least able to see it. Matt Pocock's mattpocock/skills workflow, compared with this harness, hands review to a separate agent for this reason.
+**Decision:**
+- `npm run review -- <id>` prints everything a reviewer needs and nothing from the author's conversation: the declared behavior, verification and recorded clarifications, the `review` skill's checklist, the committed diff from the merge-base with the default branch (uncommitted paths are listed, not shown), and where the review goes, `.harness/reviews/<id>.md`.
+- The review file names the reviewer (`fresh session`, `subagent` or `person`) and lists findings marked `[open]`, `[fixed <commit>]` or `[accepted: <reason>]`, or `none`. Lint validates its shape; `verify-feature` refuses a feature without one, with a malformed one, with an open finding or with a fixed commit that does not exist. `--skip-review` is for a person: the evidence records `review: skipped` and the session brief lists it.
+- Review files are bookkeeping, like state shards: verify-feature does not count them as uncommitted code, and evidence-check accepts one committed after the evidence commit, so settling the last finding does not invalidate the gate. evidence-check also requires a reviewed feature's review to be committed at HEAD with every finding still settled, so a review cannot stay local or be reopened after the gate.
+- The requirement is about context, not about a particular tool: any agent can start a new session or hand the brief to a person, and agents with subagents can use one. The brief is plain text so every reviewer gets the same input.
+**Alternatives considered:**
+- Keep the self-review skill and trust it — rejected: eleven features of evidence show it found nothing that tests and CI did not.
+- Require a subagent — rejected: not every agent the harness supports has subagents, and a person or a new session is as independent as one.
+- Have the gate check who reviewed (session ids, signatures) — rejected: the harness cannot verify which context wrote a file, any more than it can verify a trail; the record makes skipping a visible choice instead of an accident, which is what the other gates do too.
+- Review the pull request instead of before the gate — rejected: findings fixed after the gate would change code after the evidence commit, and evidence-check would fail.
+**Consequences:**
+- Positive: every passing feature has a review written outside the author's context, and its findings are settled in the open with commits or reasons.
+- Negative: each feature costs a second context's tokens or a person's time, and a reviewer that rubber-stamps `none` still passes; the gate makes the review happen, not makes it good.

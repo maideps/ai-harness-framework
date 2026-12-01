@@ -126,6 +126,15 @@ function addProduct(root, stack) {
   }
 }
 
+// verify-feature needs a review written outside the author's context (feat-066); in a fixture
+// it is a settled one, so the cells exercise the rest of the gate.
+const SETTLED_REVIEW = "Reviewer: person — adoption-matrix fixture\n\n## Findings\n\nnone\n";
+
+function writeSettledReview(root, featureId) {
+  mkdirSync(path.join(root, ".harness", "reviews"), { recursive: true });
+  writeFileSync(path.join(root, ".harness", "reviews", `${featureId}.md`), SETTLED_REVIEW, "utf8");
+}
+
 function fillFeatureList(root) {
   const feature = {
     id: "feat-001",
@@ -179,6 +188,7 @@ function runCell(stack) {
   try {
     root = buildAdopter("matrix", stack);
     fillFeatureList(root);
+    writeSettledReview(root, "feat-001");
     const progress = spawnRunner(root, ["progress-update"]);
     const checkArch = spawnRunner(root, ["check-arch"]);
     const lint = progress.exit === 0 ? spawnRunner(root, ["run-layer", "lint"]) : progress;
@@ -235,6 +245,7 @@ function runUpgradeTest() {
     );
     write("src/main.js", "// adopter product code\n");
     write("custom/note.txt", "adopter-owned\n");
+    writeSettledReview(root, "feat-001");
     const licensePath = path.join(root, "LICENSE");
     const licenseTemplate = readFileSync(path.join(HARNESS_ROOT, "templates", "LICENSE"), "utf8");
     const licenseCustomization = "\nCopyright (c) 2026 Adopter Project\n";
@@ -277,6 +288,7 @@ function runUpgradeTest() {
     check(existsSync(path.join(root, "skills", "project-skill", "SKILL.md")), "project skill survived");
     check(existsSync(path.join(root, "src", "main.js")), "product code survived");
     check(existsSync(path.join(root, "custom", "note.txt")), "productRoots content survived");
+    check(readFileSync(path.join(root, ".harness", "reviews", "feat-001.md"), "utf8") === SETTLED_REVIEW, "review file survived");
 
     const checkArch = spawnRunner(root, ["check-arch"]);
     const featureCycle = spawnRunner(root, ["verify-feature", "feat-001"]);

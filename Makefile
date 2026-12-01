@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature clarify activate evidence-check check-full skill-usage skill pr backup-list backup-pin backup-unpin backup-restore
+.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature clarify activate review evidence-check check-full skill-usage skill pr backup-list backup-pin backup-unpin backup-restore
 
 # Every target delegates to the Node runner (scripts/framework-check.mjs) and is
 # mirrored 1:1 by an npm script, so `make check` ≡ `npm run check`.
@@ -40,10 +40,10 @@ e2e:
 check-arch:
 	@node scripts/framework-check.mjs check-arch
 
-## Verify a specific feature by its layer definitions
-## Usage: make verify-feature F=<id>
+## Verify a specific feature by its layer definitions; needs a fresh-context review in .harness/reviews/<id>.md (feat-066)
+## Usage: make verify-feature F=<id> [SKIP_REVIEW=1]  (SKIP_REVIEW is for a person; it records review: skipped)
 verify-feature:
-	@node scripts/framework-check.mjs verify-feature $(F)
+	@node scripts/framework-check.mjs verify-feature $(F) $(if $(SKIP_REVIEW),--skip-review)
 
 ## Multi-repo verification — runs repositories/*/scripts/verify (SKIP when inactive)
 verify-all:
@@ -98,6 +98,11 @@ clarify:
 ## Usage: make activate F=<feature-id> [SKIP_CLARIFY=1]
 activate:
 	@node scripts/framework-check.mjs activate $(F) $(if $(SKIP_CLARIFY),--skip-clarify)
+
+## Print the brief a reviewer who did not write the change needs, and where the review goes (feat-066).
+## Usage: make review F=<feature-id>
+review:
+	@node scripts/framework-check.mjs review $(F)
 
 ## Fail if a feature that became passing on this branch changed code after its evidence commit (run on pull requests).
 ## Usage: make evidence-check [BASE=<ref>]

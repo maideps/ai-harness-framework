@@ -1,0 +1,41 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-01T19:27:21.989Z\",\"commit\":\"2fd9e06\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":522,\"log\":\".harness/logs/feat-066/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":136085,\"log\":\".harness/logs/feat-066/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":408346,\"log\":\".harness/logs/feat-066/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-066.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What is the shape of a review file, and what counts as a finding that is neither fixed nor accepted?",
+      "answer": "A Markdown file .harness/reviews/<id>.md with a line 'Reviewer: <fresh session|subagent|person>' (free text may follow after a dash) and a '## Findings' section that is either the single line 'none' or a list of '- [fixed <commit>] <finding>', '- [accepted: <reason>] <finding>' or '- [open] <finding>'. An '[open]' item is an open finding. Lint rejects a review file without a known reviewer, without the Findings section, with an empty section, or with a list item that carries none of the three marks; verify-feature reads the file through the same parser, so a malformed file is refused too. The three reviewer kinds and the three marks are the ones the behavior names.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Which diff does npm run review print, and what if there is no default-branch base or no git repository?",
+      "answer": "git diff from the merge-base of HEAD with the first default-branch ref that exists (origin/HEAD, origin/master, origin/main, master, main) to HEAD, found the way the scoped check already finds it (findDefaultBase). Uncommitted changes are not in that diff: review lists the uncommitted code paths in a NOTE so the author commits first. With no git repository or no base, the brief is still printed and the diff section says why it is missing.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What does verify-feature do when the review is missing, malformed or has open findings?",
+      "answer": "It refuses before any layer runs, exits 1 and leaves the state shard unchanged, like the uncommitted-code refusal: it names .harness/reviews/<id>.md, lists the open findings (or the shape problems), and says how to get a review (npm run review -- <id>) and that --skip-review is for a person. A fixed finding's commit must exist in the repository when verify-feature runs in one.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What does the evidence record about the review, and how does the brief show a skipped review?",
+      "answer": "The evidence JSON gains a review field: 'skipped' with --skip-review, otherwise the review file's path and reviewer. The session brief lists passing features whose evidence says review: skipped, as it lists clarifications: skipped for an active feature. The checks hash does not include the review, so existing evidence does not go stale.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "How does the review file count as bookkeeping, for verify-feature and for evidence-check?",
+      "answer": ".harness/reviews/ joins the bookkeeping paths: verify-feature does not refuse an uncommitted review file, and evidence-check ignores a review file committed after the evidence commit. It is an instance path in .harness/manifest.json, so harness-upgrade never touches an adopter's reviews.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files does the change touch, and which stay untouched?",
+      "answer": "scripts/framework-check.mjs (review mode, gate, lint, brief, bookkeeping), Makefile, package.json, docs/HARNESS.md (generated), AGENTS.md, skills/review/SKILL.md, skills/feature-cycle/SKILL.md, docs/USAGE.md and templates/docs/USAGE.md, DECISIONS.md, .harness/manifest.json, the runner tests, and the fixtures that run verify-feature (scripts/adoption-matrix.mjs, evals/lib/fixture.mjs, evals/graders.test.mjs) which now need a review file. Because the manifest's instance paths must exist (check-arch), .harness/reviews/ ships with a .gitkeep: scripts/create-harness.mjs creates it, scripts/harness-upgrade.mjs backfills it next to .harness/trails/.gitkeep (with its test in .harness/selftest/harness-upgrade.selftest.mjs), and docs/ARCHITECTURE.md lists the new instance path. README.md describes the review step. feature_list.json declarations and npm run pr stay untouched. (Corrected after the fresh-context review.)",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "The runtime sentences (review brief, gate refusals, --skip-review, brief line, evidence-check bookkeeping, lint shape) each map to a runner test the verification lists. The documentation sentences (review skill rewritten, AGENTS.md working rules, feature-cycle skill, USAGE.md and its template, the decision record) are checked by no named test; lint checks skill structure only, and this feature's own fresh-context review reads them.",
+      "source": "feature_list.json"
+    }
+  ]
+}

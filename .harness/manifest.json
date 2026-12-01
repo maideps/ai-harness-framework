@@ -93,6 +93,7 @@
     ".harness/autonomy.json",
     ".harness/commit-rules.json",
     ".harness/trails/",
+    ".harness/reviews/",
     ".harness/traces/.gitkeep"
   ],
   "productRoots": [

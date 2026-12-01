@@ -40,6 +40,7 @@ It adds a small set of files and commands to your repository. Every agent sessio
 |---|---|
 | Forgetting | Progress lives in files, not in chat: `feature_list.json`, `PROGRESS.md`, `progress/`, `DECISIONS.md`. Each session starts with `./init.sh` and continues from the recorded state. |
 | "Done" too early | A feature becomes `passing` only through `verify-feature`, which runs its checks in order and saves the evidence. A check that didn't run is reported as SKIP, never as PASS. |
+| Grading its own work | Before the gate, a context that did not write the change (a new agent session, a subagent or you) reviews it from the brief `npm run review` prints. `verify-feature` refuses the feature until that review is written and every finding in it is fixed or accepted. |
 | Guessing | Before a feature is activated, `npm run clarify` lists what its declaration leaves open. The agent answers from the repository or asks you, and the answers are kept with the feature. |
 | Sprawl | One active feature at a time, in dependency order. |
 | Collisions | Agents working in parallel each get their own git worktree and branch. |
@@ -52,6 +53,13 @@ These are the commands your agent runs. The output is real, from a new project w
 $ npm run -s activate -- feat-001
 FAIL: cannot activate feat-001: feature feat-002 is already active
 
+$ npm run -s verify-feature -- feat-002
+…
+[FAIL] .harness/reviews/feat-002.md is missing — feat-002 has not been reviewed by a context that did not write it
+…
+
+$ npm run -s review -- feat-002 > review-brief.md
+$ # a new session, a subagent or a person reads only the brief and writes .harness/reviews/feat-002.md
 $ npm run -s verify-feature -- feat-002
 …
   [PASS] Layer 1: Static checks (137 ms)
@@ -100,7 +108,7 @@ cd my-project
 npm run check
 ```
 
-Then open the project in your agent and ask it to work on the next feature. It reads `AGENTS.md` (Claude Code reads `CLAUDE.md`, Gemini CLI reads `GEMINI.md`; both point to `AGENTS.md`) and follows the loop: pick one feature, `npm run clarify -- <id>` to answer what its declaration leaves open and record the answers, `npm run activate -- <id>`, implement and commit it, `npm run verify-feature -- <id>`, write the session notes.
+Then open the project in your agent and ask it to work on the next feature. It reads `AGENTS.md` (Claude Code reads `CLAUDE.md`, Gemini CLI reads `GEMINI.md`; both point to `AGENTS.md`) and follows the loop: pick one feature, `npm run clarify -- <id>` to answer what its declaration leaves open and record the answers, `npm run activate -- <id>`, implement and commit it, `npm run review -- <id>` and hand the brief to a context that did not write the change (a new session, a subagent or you), settle the review's findings, `npm run verify-feature -- <id>`, write the session notes.
 
 - **Adding it to a project you already have?** `create-harness` never overwrites a file that already exists, so if your project has its own `package.json`, the harness scripts aren't added to it. Copy them from this repository's [`package.json`](package.json). Where you already have a `lint`, `typecheck`, `test` or `build` script, chain the two instead of replacing yours ([how](docs/USAGE.md#replacing-lint-typecheck-test-or-build-without-losing-the-harnesss-own-checks-25)).
 - **On Windows?** Use Git Bash for `./init.sh`.
@@ -115,6 +123,7 @@ Then open the project in your agent and ask it to work on the next feature. It r
 - **Concurrent multi-agent lanes**: Multiple agents can work independent features at once, each in its own sibling git worktree on branch `lane/<feature-id>` with its own block of 10 ports and a `.env.lane` for its dev server and database, plus a copy of the main `.env` (new projects ignore `.env` from the start, so it is never committed) (`lane-new`/`lane-list`/`lane-land`/`lane-drop`) — git's own branch-checkout exclusivity is the coordination primitive, no lock file needed, and WIP=1 is enforced per lane. `lane-suggest` lets an agent detect which planned features are startable in parallel right now and propose the plan — advisory only, every state-changing step still needs a human's yes (see the `parallel-lanes` skill)
 - **Sharded feature state**: `feature_list.json` declares what a feature is and rarely changes; each feature's mutable state (`state`, `evidence`) lives in its own `.harness/state/<id>.json` — two lanes finishing two different features merge without conflict by construction
 - **Durable cross-session continuity**: Per-session notes in `progress/` and a generated `PROGRESS.md` dashboard keep context concise and in sync with feature state; `./init.sh` ends with a short session brief (active feature, what can start next, stale evidence, the last session's risks and next step) so a new session doesn't read every file
+- **Review in a fresh context**: `npm run review -- <id>` prints the declared behavior, clarifications, checklist and diff a reviewer needs, and nothing from the author's conversation; the review goes in `.harness/reviews/<id>.md`, lint checks its shape, `verify-feature` refuses a feature without one or with an open finding, and `evidence-check` requires it committed on the pull request. `--skip-review` is for a person and shows in the session brief
 - **Caught mistakes become checks**: each session note lists the mistakes caught and what each became (an architecture rule, a test, a lint check, or why none is possible); lint rejects an entry without one and `clean-check` fails while the section is blank
 - **Architecture enforcement**: Codified layer dependency rules and banned patterns (`forbid` rules, reported as file:line) in `.harness/arch-rules.json`, enforced via `make check-arch` / `npm run check-arch` and on every `npm run check`
 - **Skills packs**: Twelve reusable capability packs in `skills/` (feature-cycle, verification, review, testing, commit, release, adopt, parallel-lanes, update-docs, readme-review, session-handoff, write-skill), validated on every lint run

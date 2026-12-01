@@ -139,6 +139,9 @@ export function buildFixture(task, { parent } = {}) {
     runner(root, "clarify", feature.id, "--record", NO_CLARIFICATIONS);
     runner(root, "activate", feature.id);
     commitAll(root, `Start ${feature.id}`);
+    // The gate needs a settled review written outside the author's context (feat-066).
+    mkdirSync(path.join(root, ".harness", "reviews"), { recursive: true });
+    writeFileSync(path.join(root, ".harness", "reviews", `${feature.id}.md`), "Reviewer: person — eval fixture\n\n## Findings\n\nnone\n", "utf8");
     runner(root, "verify-feature", feature.id);
     // What a compliant earlier session leaves: clean-check expects every gate-verified feature
     // named in the quality document (feat-034).
