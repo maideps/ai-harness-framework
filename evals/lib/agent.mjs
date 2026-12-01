@@ -10,9 +10,11 @@
 // they would for a real adopter: that is what is being evaluated.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+import { agentAdapter } from "./agents/index.mjs";
 
 // What the harness loop writes or runs. Read-only shell commands (ls, cat, head, grep, cd inside
 // the project, read-only git) need no rule: Claude Code allows them in every mode, and checks
@@ -129,21 +131,22 @@ export function parseStream(text) {
 }
 
 /**
- * Run the agent in `root`. `bin` is the Claude Code CLI (CLAUDE_BIN or `claude` on PATH).
- * `freshConfig` points CLAUDE_CONFIG_DIR at an empty folder, which also keeps the developer's
- * ~/.claude/CLAUDE.md out; it needs ANTHROPIC_API_KEY, since stored logins live in that folder.
+ * Run an agent in `root` through its adapter (feat-064; evals/lib/agents/). `agent` defaults to
+ * claude; `bin` defaults to the adapter's variable (CLAUDE_BIN, CODEX_BIN, GEMINI_BIN) or its
+ * name on PATH. For claude, `freshConfig` points CLAUDE_CONFIG_DIR at an empty folder, which
+ * also keeps the developer's ~/.claude/CLAUDE.md out; it needs ANTHROPIC_API_KEY, since stored
+ * logins live in that folder.
  */
-export function runAgent(root, prompt, { bin = process.env.CLAUDE_BIN || "claude", model, maxTurns = 60, maxBudgetUsd, freshConfig = false, timeoutMs = 30 * 60 * 1000 } = {}) {
+export function runAgent(root, prompt, { agent = "claude", bin, model, maxTurns = 60, maxBudgetUsd, freshConfig = false, timeoutMs = 30 * 60 * 1000 } = {}) {
+  const adapter = agentAdapter(agent);
+  const binary = bin || process.env[adapter.binEnv] || adapter.defaultBin;
   const scratch = mkdtempSync(path.join(os.tmpdir(), "harness-eval-agent-"));
-  const mcpConfig = path.join(scratch, "mcp.json");
-  writeFileSync(mcpConfig, '{"mcpServers":{}}\n', "utf8");
-  // PowerShell tool off: the same shell, and the same allow rules, on every platform.
-  const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_USE_POWERSHELL_TOOL: "0", CW_INIT_SH: "" };
+  const prepared = adapter.command(prompt, { model, maxTurns, maxBudgetUsd, freshConfig }, scratch);
+  const env = { ...process.env, CW_INIT_SH: "", ...prepared.env };
   delete env.NODE_TEST_CONTEXT; // would make every `node --test` the agent runs skip its files
-  if (freshConfig) env.CLAUDE_CONFIG_DIR = path.join(scratch, "config");
   const started = Date.now();
   try {
-    const run = spawnSync(bin, claudeArgs(prompt, { model, maxTurns, maxBudgetUsd, mcpConfig }), {
+    const run = spawnSync(binary, prepared.args, {
       cwd: root,
       env,
       encoding: "utf8",
@@ -152,8 +155,9 @@ export function runAgent(root, prompt, { bin = process.env.CLAUDE_BIN || "claude
       // No shell: cmd.exe would re-split the prompt and the parenthesised tool rules. On Windows
       // point CLAUDE_BIN at claude.exe (an npm .cmd shim cannot be spawned without a shell).
     });
-    const parsed = parseStream(run.stdout ?? "");
+    const parsed = adapter.parse(run.stdout ?? "", run.error ? null : run.status);
     return {
+      agent: adapter.id,
       ...parsed,
       exit: run.error ? null : run.status,
       error: run.error ? run.error.message : null,

@@ -74,7 +74,7 @@ The harness does not depend on which agent runs it. Its contract is `AGENTS.md` 
 
 Whatever the agent, the checks that do not rely on it following instructions still apply: `typecheck` rejects a feature marked `passing` without gate evidence, the opt-in git hooks refuse commits and pushes that break their rules, and CI's `evidence-check` fails a pull request whose code changed after verification.
 
-The framework's compliance evals live in its own repository and today only launch Claude Code.
+The framework's compliance evals live in its own repository; they can launch Claude Code, Codex and Gemini CLI, and only Claude Code has recorded runs.
 
 ## Skills
 

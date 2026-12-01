@@ -1154,3 +1154,20 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: a session starts in seconds again, and a broken environment still fails at session start.
 - Negative: a harness bug that only the full suite would catch in an adopter's environment surfaces at the next `--full` run (after an upgrade) or in the framework's own CI, not at every session start.
+
+### D-073: Compliance evals run other agents through adapters; unread tool calls are SKIP
+
+**Date:** 2026-11-30
+**Status:** accepted
+**Context:** docs/TOOLS.md says only Claude Code is measured, because `evals/run.mjs` could only launch Claude Code. Measuring Codex or Gemini CLI needs the runner to start them unattended and to read what it can of their output. Only one grader, `no-state-edits`, reads the agent's tool calls; every other grader reads the repository the agent leaves behind.
+**Decision:**
+- `--agent <claude|codex|gemini>` (default claude) selects an adapter in `evals/lib/agents/` that builds the command line for a shell-less spawn and parses the output. The claude adapter wraps the existing `claudeArgs` and `parseStream`, so default runs are unchanged.
+- Codex runs as `codex exec --json --sandbox workspace-write -c approval_policy="never" --ephemeral` (checked against `codex exec --help`, codex-cli 0.120.0); Gemini CLI as `gemini -p … --yolo --output-format json` (from its documentation, not exercised). Both get the unattended-run note at the head of the prompt, have no turn or budget limit, and reject `--fresh-config`.
+- Their adapters return no tool calls (null), so `no-state-edits` reports SKIP with the reason, never PASS; a trial passes when every grader that ran passed. The summary and JSON list skipped graders.
+- No real trial runs as part of this change: trials spend the user's tokens and are run by hand.
+**Alternatives considered:**
+- Parse Codex's JSONL tool events from its documented schema now — rejected: unverified against real output, a parser that found nothing would let `no-state-edits` pass for the wrong reason.
+- Fail `no-state-edits` when tool calls are unavailable — rejected: it would report a compliance failure that did not happen.
+**Consequences:**
+- Positive: Codex and Gemini CLI can be measured on every state-reading grader with one option.
+- Negative: their runs cannot catch a direct edit of feature state until their tool-call output is parsed; Gemini's flags may need adjusting at the first real run.

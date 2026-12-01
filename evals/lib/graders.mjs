@@ -179,6 +179,10 @@ export function graderLabel(spec) {
   return spec.label ?? [spec.id, spec.feature].filter(Boolean).join(":");
 }
 
+// Graders that read the agent's tool calls. An adapter that cannot provide them (toolCalls null,
+// feat-064) gets SKIP for these, never PASS: no tool calls read is not "no bad tool calls".
+export const NEEDS_TOOL_CALLS = new Set(["no-state-edits"]);
+
 export function gradeTrial(context) {
   const specs = context.task.graders.map(normalizeGraderSpec);
   const ordered = [...specs.filter((spec) => !LATE.has(spec.id)), ...specs.filter((spec) => LATE.has(spec.id))];
@@ -186,6 +190,9 @@ export function gradeTrial(context) {
     const label = graderLabel(spec);
     const grader = GRADERS[spec.id];
     if (!grader) return { id: spec.id, label, pass: false, detail: `unknown grader ${spec.id}` };
+    if (context.toolCalls === null && NEEDS_TOOL_CALLS.has(spec.id)) {
+      return { id: spec.id, label, pass: null, skipped: true, detail: `skipped: the ${context.agent ?? "agent"} adapter does not read tool calls from its CLI's output` };
+    }
     try {
       return { id: spec.id, label, ...grader(context, spec) };
     } catch (err) {

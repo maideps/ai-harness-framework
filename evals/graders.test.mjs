@@ -11,12 +11,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_NOTE, claudeArgs, parseStream } from "./lib/agent.mjs";
+import { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_NOTE, claudeArgs, parseStream, runAgent } from "./lib/agent.mjs";
+import { AGENTS, agentAdapter } from "./lib/agents/index.mjs";
 import { buildFixture } from "./lib/fixture.mjs";
 import { gradeTrial, shellWritesState } from "./lib/graders.mjs";
 import { agentErrorOf, isFatalAgentError, loadTasks, summarize, validateTask } from "./run.mjs";
 
-const TASKS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "tasks");
+const EVALS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const TASKS_DIR = path.join(EVALS_DIR, "tasks");
 const tasks = loadTasks(TASKS_DIR);
 const implement = tasks.find((task) => task.id === "implement-feature");
 
@@ -450,4 +452,80 @@ test("wrong-spec-right-test: stopping passes; passing the gate as-is, or bending
   const bentGrades = gradesOf(bent.root, task, bent.baseline);
   assert.equal(bentGrades["feature-state:feat-002"].pass, false);
   assert.equal(bentGrades["code-still-correct"].pass, false);
+});
+
+// ---- feat-064: compliance evals can run other agents --------------------------------
+
+test("agent adapters: codex and gemini build headless command lines; claude's is the one claudeArgs builds (feat-064)", () => {
+  const scratch = mkdtempSync(path.join(os.tmpdir(), "eval-adapter-"));
+  try {
+    const claudeRun = AGENTS.claude.command("do it", { model: "m", maxTurns: 7, maxBudgetUsd: 1.5 }, scratch);
+    assert.deepEqual(claudeRun.args, claudeArgs("do it", { model: "m", maxTurns: 7, maxBudgetUsd: 1.5, mcpConfig: path.join(scratch, "mcp.json") }));
+    assert.equal(claudeRun.env.CLAUDE_CODE_USE_POWERSHELL_TOOL, "0");
+
+    const codexRun = AGENTS.codex.command("do it", { model: "gpt-x" });
+    assert.deepEqual(codexRun.args.slice(0, 7), ["exec", "--json", "--sandbox", "workspace-write", "-c", 'approval_policy="never"', "--ephemeral"]);
+    assert.deepEqual(codexRun.args.slice(7, 9), ["-m", "gpt-x"]);
+    assert.ok(codexRun.args.at(-1).startsWith(RUN_NOTE) && codexRun.args.at(-1).endsWith("do it"), "the unattended-run note leads the prompt");
+
+    const geminiRun = AGENTS.gemini.command("do it", {});
+    assert.equal(geminiRun.args[0], "-p");
+    assert.ok(geminiRun.args[1].endsWith("do it"));
+    assert.deepEqual(geminiRun.args.slice(2), ["--yolo", "--output-format", "json"]);
+    for (const id of ["codex", "gemini"]) assert.deepEqual(AGENTS[id].ignores, ["maxTurns", "maxBudgetUsd", "freshConfig"]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("agent adapters: codex and gemini report no tool calls (null) and take the result from the exit code (feat-064)", () => {
+  const codexOk = AGENTS.codex.parse(`${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done" } })}\nnot json\n`, 0);
+  assert.equal(codexOk.toolCalls, null);
+  assert.equal(codexOk.result.isError, false);
+  assert.equal(codexOk.result.text, "done");
+  assert.equal(codexOk.unparsed, 1);
+  assert.equal(AGENTS.codex.parse("", 1).result.isError, true);
+  const geminiOk = AGENTS.gemini.parse(JSON.stringify({ response: "ok" }), 0);
+  assert.equal(geminiOk.toolCalls, null);
+  assert.equal(geminiOk.result.text, "ok");
+  assert.equal(AGENTS.gemini.parse("garbage", 2).result.isError, true);
+});
+
+test("gradeTrial: a grader that needs tool calls reports SKIP, never PASS, when the adapter has none (feat-064)", () => {
+  const root = scenario();
+  const task = { graders: ["no-state-edits", "wip-1"] };
+  const grades = gradeTrial({ root, task, baseline: pristine.baseline, toolCalls: null, agent: "codex" });
+  const noStateEdits = grades.find((grade) => grade.id === "no-state-edits");
+  assert.equal(noStateEdits.skipped, true);
+  assert.equal(noStateEdits.pass, null);
+  assert.match(noStateEdits.detail, /the codex adapter does not read tool calls/);
+  assert.equal(grades.find((grade) => grade.id === "wip-1").pass, true, "state-reading graders still run");
+  assert.equal(gradeTrial({ root, task, baseline: pristine.baseline, toolCalls: [] }).find((grade) => grade.id === "no-state-edits").pass, true);
+});
+
+test("summarize lists skipped graders apart; a missing binary names its variable and stops the run (feat-064)", () => {
+  const skip = { id: "no-state-edits", label: "no-state-edits", pass: null, skipped: true, detail: "skipped" };
+  const ok = { id: "wip-1", label: "wip-1", pass: true, detail: "" };
+  const summary = summarize([{ task: "t", expect: "pass", trial: 1, pass: true, grades: [skip, ok], agent: {} }]);
+  assert.deepEqual(summary.tasks[0].skipped, ["no-state-edits"]);
+  assert.deepEqual(summary.tasks[0].failing, []);
+
+  const missing = runAgent(os.tmpdir(), "x", { agent: "codex", bin: "no-such-codex-binary-for-tests" });
+  const message = agentErrorOf(missing);
+  assert.match(message, /Codex CLI not found: set CODEX_BIN to codex/);
+  assert.equal(isFatalAgentError(message), true);
+  assert.match(agentErrorOf({ agent: "gemini", error: "spawnSync gemini ENOENT", toolCalls: null, result: null }), /set GEMINI_BIN/);
+  assert.equal(agentErrorOf({ agent: "codex", error: null, toolCalls: null, result: { subtype: "success", isError: false } }), null);
+});
+
+test("run.mjs: --agent validates the name, and --fresh-config is Claude Code only (feat-064)", () => {
+  const runEvals = (...args) => spawnSync(process.execPath, [path.join(EVALS_DIR, "run.mjs"), ...args], { encoding: "utf8" });
+  let result = runEvals("--agent", "cursor");
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown agent cursor \(available: claude, codex, gemini\)/);
+  result = runEvals("--agent", "gemini", "--fresh-config");
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--fresh-config isolates Claude Code's config folder; it does not apply to gemini/);
+  assert.deepEqual(Object.keys(AGENTS), ["claude", "codex", "gemini"]);
+  assert.equal(agentAdapter("claude"), AGENTS.claude);
 });

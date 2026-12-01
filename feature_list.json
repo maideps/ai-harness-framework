@@ -1691,6 +1691,11 @@
           "label": "Layer 3: System confirmation",
           "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
           "repair": "Resolve cross-layer issues and rerun full verification."
+        },
+        {
+          "label": "Layer 4: Eval graders and fixtures",
+          "cmd": "node --test evals/graders.test.mjs && node evals/run.mjs --fixtures-only --trials 1",
+          "repair": "Fix Layer 4: Eval graders and fixtures failures and rerun the layer command."
         }
       ]
     }
