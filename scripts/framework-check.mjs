@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, chmodSync, copyFileSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, chmodSync, copyFileSync, rmSync, openSync, closeSync } from "node:fs";
 import { execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -146,6 +146,13 @@ function getFeatureDependencies(feature) {
 const generatedProgressStart = "<!-- BEGIN GENERATED PROGRESS -->";
 const generatedProgressEnd = "<!-- END GENERATED PROGRESS -->";
 
+// Files the operating system or a file manager drops into any folder (.DS_Store, Thumbs.db,
+// desktop.ini) or hidden dotfiles: never content, so the folder checks skip them instead of
+// failing lint (#120).
+function isOsMetadata(name) {
+  return name.startsWith(".") || /^(thumbs\.db|desktop\.ini)$/i.test(name);
+}
+
 function progressSessions() {
   const directory = "progress";
   if (!existsSync(directory)) {
@@ -157,6 +164,7 @@ function progressSessions() {
 
   const sessions = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (isOsMetadata(entry.name)) continue;
     const match = entry.name.match(/^(\d{3,})-(\d{4}-\d{2}-\d{2})\.md$/);
     if (!entry.isFile() || !match) {
       fail(`unexpected entry in progress/: ${entry.name} (expected NNN-YYYY-MM-DD.md)`);
@@ -736,7 +744,7 @@ function ensureSkills() {
     return;
   }
   const entries = readdirSync("skills", { withFileTypes: true });
-  const stray = entries.filter((entry) => !entry.isDirectory());
+  const stray = entries.filter((entry) => !entry.isDirectory() && !isOsMetadata(entry.name));
   if (stray.length > 0) {
     fail(`skills/ must contain only skill folders, found: ${stray.map((entry) => entry.name).join(", ")}`);
   }
@@ -1299,6 +1307,19 @@ function ensureFeatureGraph() {
     }
   }
 
+  // A cycle (or a self-dependency) passed every other check, yet none of its features can
+  // ever be activated: each waits on another that waits on it (#118).
+  const byId = new Map(features.map((feature) => [feature.id, feature]));
+  const done = new Set();
+  const visit = (id, trail) => {
+    if (done.has(id)) return;
+    const loop = trail.indexOf(id);
+    if (loop !== -1) fail(`dependency cycle: ${[...trail.slice(loop), id].join(" -> ")}`);
+    for (const dependency of getFeatureDependencies(byId.get(id))) visit(dependency, [...trail, id]);
+    done.add(id);
+  };
+  for (const feature of features) visit(feature.id, []);
+
   if (active.length === 1) {
     const notPassingDeps = getFeatureDependencies(active[0]).filter((dependency) => {
       const match = features.find((feature) => feature.id === dependency);
@@ -1339,7 +1360,9 @@ function ensureCommandSurfaces() {
   }
   const agents = readText("AGENTS.md");
   for (const target of requiredMakeTargets) {
-    if (!agents.includes(`make ${target}`) && !agents.includes(`\`${target}\``)) {
+    // A whole target, not a prefix: "make check-arch" does not document "make check" (#119).
+    const named = new RegExp(`make ${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+    if (!named.test(agents) && !agents.includes(`\`${target}\``)) {
       fail(`AGENTS.md does not mention the ${target} command`);
     }
   }
@@ -1470,7 +1493,14 @@ function readmeContractProblems(text, { scripts = null, targets = null, exists =
     for (const link of line.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
       const target = link[1];
       if (/^([a-z]+:|#)/i.test(target) || README_PLACEHOLDER.test(target)) continue;
-      const file = decodeURI(target.replace(/[#?].*$/, ""));
+      let file;
+      try {
+        file = decodeURI(target.replace(/[#?].*$/, ""));
+      } catch {
+        // A stray "%" made decodeURI throw and lint die with a stack trace (#120).
+        at(index, `the link ${target} is not a valid URL (escape a literal % as %25)`);
+        continue;
+      }
       if (file && !exists(file)) at(index, `the link to ${file} points to a file that does not exist`);
     }
   }
@@ -1805,8 +1835,12 @@ function runLayer(layer) {
     return;
   }
   // Guard against a layer script that delegates straight back to the runner
-  // (e.g. a generator that injected `run-layer` as the script itself).
-  if (cmd.includes("run-layer")) {
+  // (e.g. a generator that injected `run-layer` as the script itself), or back to this
+  // same layer, which would recurse. A script that runs real commands and also delegates to
+  // another layer still runs: `vitest run && … run-layer e2e` skipped vitest entirely (#119).
+  const steps = cmd.split(/&&|\|\||;/).map((step) => step.trim()).filter(Boolean);
+  const delegation = /^node\s+\S*framework-check\.mjs\s+run-layer(?:\s+([\w-]+))?/;
+  if (steps.every((step) => delegation.test(step)) || steps.some((step) => delegation.exec(step)?.[1] === layer)) {
     console.log("  [SKIP] layer script delegates back to the harness runner without a direct layer command");
     return;
   }
@@ -2096,7 +2130,9 @@ function loadAutonomy() {
   } catch (error) {
     fail(`${AUTONOMY_PATH} is not valid JSON: ${error.message}`);
   }
-  const unknown = Object.keys(policy ?? {}).filter((key) => !["$comment", "merge", "continue", "stopFor"].includes(key));
+  // Valid JSON that is not an object (null, an array) crashed on policy.merge below (#120).
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) fail(`${AUTONOMY_PATH} must be a JSON object`);
+  const unknown = Object.keys(policy).filter((key) => !["$comment", "merge", "continue", "stopFor"].includes(key));
   if (unknown.length > 0) fail(`${AUTONOMY_PATH} has unknown key(s): ${unknown.join(", ")}`);
   if (!["ask", "auto"].includes(policy.merge)) fail(`${AUTONOMY_PATH} merge must be "ask" or "auto"`);
   if (!["ask", "next-feature"].includes(policy.continue)) fail(`${AUTONOMY_PATH} continue must be "ask" or "next-feature"`);
@@ -2158,7 +2194,9 @@ function openPullRequest() {
   if (push.error || push.status !== 0) fail(`pr: git push failed, so no pull request was opened: ${(push.stderr ?? push.error?.message ?? "").trim()}`);
   pass(`Pushed ${branch} to origin`);
 
-  const existing = runGh(["pr", "view", branch, "--json", "number,url,state"]);
+  // Looked up by head branch: `gh pr view <branch>` reads a numeric branch name ("123") as a
+  // pull request number, and merge then enabled auto-merge on that unrelated pull request (#121).
+  const existing = runGh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"]);
   if (existing.missing) {
     console.log(`NOTE: gh not found (set GH_BIN, or install the GitHub CLI): ${branch} is pushed; open its pull request against ${base} yourself`);
     return;
@@ -2166,8 +2204,8 @@ function openPullRequest() {
   let url = null;
   if (existing.exit === 0) {
     try {
-      const view = JSON.parse(existing.stdout);
-      if (view.state === "OPEN") url = view.url;
+      const open = JSON.parse(existing.stdout);
+      url = Array.isArray(open) && typeof open[0]?.url === "string" ? open[0].url : null;
     } catch {
       url = null;
     }
@@ -2188,15 +2226,18 @@ function openPullRequest() {
 
   if (policy.merge !== "auto") {
     console.log(`Autonomy: merge is "ask" (${policy.source}) — the pull request waits for a person to merge it`);
-    return;
-  }
-  const auto = runGh(["pr", "merge", branch, "--auto", "--merge"]);
-  if (auto.exit === 0) {
-    pass("Auto-merge enabled: GitHub merges the pull request when its required checks pass");
   } else {
-    console.log(`NOTE: GitHub refused auto-merge (${auto.stderr || auto.stdout}); the pull request stays open. Auto-merge needs required checks on ${base} (branch protection) and auto-merge allowed in the repository settings.`);
+    const auto = runGh(["pr", "merge", url, "--auto", "--merge"]);
+    if (auto.exit === 0) {
+      pass("Auto-merge enabled: GitHub merges the pull request when its required checks pass");
+    } else {
+      console.log(`NOTE: GitHub refused auto-merge (${auto.stderr || auto.stdout}); the pull request stays open. Auto-merge needs required checks on ${base} (branch protection) and auto-merge allowed in the repository settings.`);
+    }
   }
-  if (policy.continue === "next-feature") console.log("Autonomy: continue is next-feature — start the next unblocked planned feature on a branch stacked on this one");
+  // continue is independent of merge: the merge "ask" path returned before saying it (#122).
+  console.log(policy.continue === "next-feature"
+    ? "Autonomy: continue is next-feature — start the next unblocked planned feature on a branch stacked on this one"
+    : `Autonomy: continue is "ask" (${policy.source}) — stop here and report; a person decides what comes next`);
 }
 
 // ---- Opt-in push and commit-message hooks (feat-058, D-068) ------------------------
@@ -2542,11 +2583,20 @@ function featureStateAtCommit(commit, featureId) {
 
 // Files touched by the branch's own commits after `commit`: non-merge commits reachable from
 // HEAD but not from `commit` nor the base. Merging the base in, and the merge commit a pull
-// request's CI checks out, bring no change of the branch's own.
+// request's CI checks out, bring no change of the branch's own — but a merge commit can hold
+// changes made by hand (conflict resolution, merge --no-commit plus edits), which --no-merges
+// missed (#124). --remerge-diff lists exactly those: what differs from git's automatic merge.
+// Paths come unquoted (core.quotePath=false), so a non-ASCII bookkeeping file is matched as itself.
 function filesChangedAfter(commit, base) {
-  const output = gitCapture(["log", "--no-merges", "--name-only", "--relative", "--format=", `${commit}..HEAD`, `^${base}`]);
+  const range = ["--name-only", "--relative", "--format=", `${commit}..HEAD`, `^${base}`];
+  const output = gitCapture(["-c", "core.quotePath=false", "log", "--no-merges", ...range]);
   if (output === null) return null;
-  return [...new Set(output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].sort();
+  let merged = gitCapture(["-c", "core.quotePath=false", "log", "--merges", "--remerge-diff", ...range]);
+  if (merged === null) {
+    console.log("NOTE: this git has no --remerge-diff (git 2.36+): changes made inside merge commits are not checked");
+    merged = "";
+  }
+  return [...new Set(`${output}\n${merged}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].sort();
 }
 
 function evidenceCheck(args) {
@@ -3331,23 +3381,63 @@ function laneRegistryPath() {
   return path.join(laneCommonDir(), "harness-lane-ports.json");
 }
 
-// { "<feature-id>": <first port> }; a missing or unreadable file is an empty registry.
+// { "<feature-id>": <first port> }; a missing file is an empty registry. An unreadable one is
+// empty too, but says so: it forgets every reservation (#123).
 function readLaneRegistry() {
+  const file = laneRegistryPath();
+  if (!existsSync(file)) return {};
   try {
-    const registry = JSON.parse(readFileSync(laneRegistryPath(), "utf8"));
-    return registry && typeof registry === "object" && !Array.isArray(registry) ? registry : {};
+    const registry = JSON.parse(readFileSync(file, "utf8"));
+    if (registry && typeof registry === "object" && !Array.isArray(registry)) return registry;
   } catch {
-    return {};
+    // reported below
   }
+  console.log(`[WARN] ${file} is not a valid lane port registry — starting from an empty one; running lanes may need new ports`);
+  return {};
 }
 
+// Written whole or not at all: a torn write left a registry that read as empty (#123).
 function writeLaneRegistry(registry) {
-  writeFileSync(laneRegistryPath(), `${JSON.stringify(registry, null, 2)}${EOL}`, "utf8");
+  writeFileAtomic(laneRegistryPath(), `${JSON.stringify(registry, null, 2)}${EOL}`);
+}
+
+// Two lane-new runs at once (parallel agents) read the same registry and could take the same
+// block, so a read-modify-write of the registry holds a lock file beside it (#123). A lock
+// older than a minute is left over from a killed run and is taken over.
+function withLaneRegistryLock(action) {
+  const lock = `${laneRegistryPath()}.lock`;
+  const deadline = Date.now() + 10000;
+  let fd;
+  for (;;) {
+    try {
+      fd = openSync(lock, "wx");
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 60000) rmSync(lock, { force: true });
+      } catch {
+        // released meanwhile
+      }
+      if (Date.now() > deadline) fail(`lane port registry is locked by another lane command (${lock}); retry, or delete the lock if no lane command is running`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return action();
+  } finally {
+    closeSync(fd);
+    rmSync(lock, { force: true });
+  }
 }
 
 // Reserves (or returns the held) port block for a lane, first releasing blocks whose lane
 // branch no longer exists. A block never overlaps another lane's.
 function reserveLanePorts(featureId) {
+  return withLaneRegistryLock(() => reserveLanePortsLocked(featureId));
+}
+
+function reserveLanePortsLocked(featureId) {
   const registry = readLaneRegistry();
   for (const id of Object.keys(registry)) {
     if (id !== featureId && !branchExists(laneBranchName(id))) delete registry[id];
@@ -3364,12 +3454,14 @@ function reserveLanePorts(featureId) {
 }
 
 function releaseLanePorts(featureId) {
-  const registry = readLaneRegistry();
-  if (!(featureId in registry)) return;
-  const port = registry[featureId];
-  delete registry[featureId];
-  writeLaneRegistry(registry);
-  console.log(`Released lane ports ${port}-${port + LANE_PORT_BLOCK - 1}`);
+  withLaneRegistryLock(() => {
+    const registry = readLaneRegistry();
+    if (!(featureId in registry)) return;
+    const port = registry[featureId];
+    delete registry[featureId];
+    writeLaneRegistry(registry);
+    console.log(`Released lane ports ${port}-${port + LANE_PORT_BLOCK - 1}`);
+  });
 }
 
 // Ignores .env.lane in every worktree through the shared info/exclude file, so the project's
@@ -3554,15 +3646,18 @@ function laneLand(featureId) {
   if ((merge.status ?? 1) !== 0) {
     fail(`merge of ${branch} failed — resolve conflicts, then finish the merge manually`);
   }
-  releaseLanePorts(featureId);
-
+  // Ports are released only once the worktree is gone: a worktree that stays (removal failed)
+  // may still be running on its block (#123).
   const worktreePath = findWorktreeForBranch(branch);
+  let removed = true;
   if (worktreePath) {
     const remove = spawnSync("git", ["worktree", "remove", worktreePath], { stdio: "inherit" });
     if ((remove.status ?? 1) !== 0) {
-      console.log(`[WARN] could not remove worktree ${worktreePath} automatically — remove it manually once clean`);
+      removed = false;
+      console.log(`[WARN] could not remove worktree ${worktreePath} automatically — remove it manually once clean; its ports stay reserved until then (lane-drop or the next lane-new releases them)`);
     }
   }
+  if (removed) releaseLanePorts(featureId);
   const deleteBranch = spawnSync("git", ["branch", "-d", branch], { stdio: "inherit" });
   if ((deleteBranch.status ?? 1) !== 0) {
     console.log(`[WARN] could not delete branch ${branch} automatically — delete it manually if no longer needed`);
@@ -3666,7 +3761,12 @@ function laneSuggest() {
 
 function collectModifiedFiles() {
   const files = new Set();
-  for (const cmd of ["git diff --name-only --relative", "git ls-files --others --exclude-standard"]) {
+  // Unstaged, staged and untracked: a staged-only change was missing from files_modified (#124).
+  for (const cmd of [
+    "git -c core.quotePath=false diff --name-only --relative",
+    "git -c core.quotePath=false diff --cached --name-only --relative",
+    "git -c core.quotePath=false ls-files --others --exclude-standard",
+  ]) {
     try {
       const output = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
       for (const line of output.split(/\r?\n/)) {
