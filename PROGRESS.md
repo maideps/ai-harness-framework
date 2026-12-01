@@ -129,4 +129,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 109 — 2026-11-30 — Environment smoke test for adopters (feat-063)](progress/109-2026-11-30.md)
 - [Session 110 — 2026-11-30 — Compliance evals for other agents (feat-064)](progress/110-2026-11-30.md)
 - [Session 111 — 2026-12-01 — Configurable autonomy policy and npm run pr (feat-065)](progress/111-2026-12-01.md)
+- [Session 112 — 2026-12-01 — Fix the nine high-severity review issues (#93–#101)](progress/112-2026-12-01.md)
 <!-- END GENERATED PROGRESS -->
