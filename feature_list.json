@@ -1722,6 +1722,154 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-066",
+      "name": "An independent review in a fresh context is part of the gate",
+      "behavior": "Before verify-feature passes a feature, its change has been reviewed by a context that did not write it: a new agent session, a subagent, or a person. npm run review -- <id> prints the brief that reviewer needs (the feature's declared behavior, verification and recorded clarifications, the diff from the merge-base with the default branch, and the review skill's checklist) and the path where the review goes: .harness/reviews/<id>.md. The review file names who reviewed (a fresh session, a subagent, or a person) and lists findings, each marked fixed (with the commit), accepted (with the reason) or none. verify-feature refuses a feature without a review file, or with a finding that is neither fixed nor accepted, naming the file and the open findings; --skip-review lets a person pass the gate anyway and records review: skipped in the evidence, which the brief shows. The review file is committed with the feature, and it counts as bookkeeping for evidence-check. The review skill is rewritten around this flow (the reviewer reads the brief, not the author's conversation), AGENTS.md's working rules and the feature-cycle skill put the review between implementing and the gate, docs/USAGE.md and its template describe it, and a decision record explains why the reviewer must be a fresh context and why the requirement is about context, not about one agent's subagent feature.",
+      "verification": "Runner tests in throwaway repositories: npm run review prints the declaration, clarifications, diff and checklist and names .harness/reviews/<id>.md; verify-feature fails without a review file, fails with an open finding naming it, and passes when every finding is fixed or accepted or the review has none; --skip-review passes and records review: skipped, which the brief shows; a review file committed after the evidence commit passes evidence-check; lint validates review files' shape. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-067",
+      "name": "One session per feature",
+      "behavior": "A long conversation degrades an agent's attention, so each feature starts from a fresh context. .harness/autonomy.json gains freshSessionPerFeature (true in the shipped default and in this repository). npm run next prints the next unblocked planned feature and the exact prompt that starts its session (read AGENTS.md, run ./init.sh, read the session brief, work only on that feature), or says the plan is done. With freshSessionPerFeature, AGENTS.md's Autonomy section tells the agent to end its conversation after npm run pr and start the next feature in a new session with that prompt, where its agent can (a new session or a new chat), instead of continuing in the same conversation; with continue ask it prints the prompt for a person. npm run pr ends by printing the same prompt when continue is next-feature. The session brief says when the current branch's feature already has a pull request open, so a session started by mistake on finished work notices. docs/USAGE.md and its template describe it, and the decision record for the autonomy policy (D-074) gains a line on it.",
+      "verification": "Runner tests: npm run next prints the next unblocked planned feature and a prompt naming it, AGENTS.md and ./init.sh; with no planned feature it says the plan is done; a feature with unmet dependencies is never offered; npm run pr with continue next-feature prints the prompt; lint accepts freshSessionPerFeature as a boolean and rejects other values; the brief reports an open pull request for the current branch using a stub gh. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-065"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-068",
+      "name": "From a vague idea to a feature declaration",
+      "behavior": "Turning an idea into a declaration has its own step, before add-feature and clarify. npm run shape -- \"<idea>\" prints what the agent needs to interview the human from the code: the features and decisions whose text shares words with the idea, the tracked files whose paths or contents match its main words (at most 20), and a fixed list of questions (what problem and for whom, what done looks like from outside, what is out of scope, what must not change, how it will be verified, what it depends on). A shipped shape skill describes the interview: ask the human those questions in one message with the option the agent would pick, answer what the repository answers with a citation, then write the behavior and verification, declare them with add-feature, record any architectural choice in DECISIONS.md, and continue with clarify. The skill and AGENTS.md say the human approves the declaration before it is added. The redeclare stop in the autonomy policy covers changing it later. docs/USAGE.md and its template describe the step.",
+      "verification": "Runner tests: npm run shape prints the related features, decisions and files for an idea whose words appear in a fixture's feature list, DECISIONS.md and files, and the fixed questions; an idea that matches nothing still prints the questions; at most 20 files are listed; it changes no file. Lint validates the shipped shape skill and harness-upgrade ships it. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-069",
+      "name": "Measured and capped cost of starting a session",
+      "behavior": "npm run context-cost estimates the tokens an agent reads to start a session the way AGENTS.md prescribes: AGENTS.md, the agent's entry file when it only points to AGENTS.md, the session brief's output, the latest session note, and the skills list (one line per skill), at about four characters per token, and prints each part and the total. .harness/manifest.json may set startupTokenBudget; lint fails when the total exceeds it, naming the largest parts. The decision record states the measured total of this repository and of a freshly created adopter when the feature lands, and this repository's budget is set from that measurement with a margin. docs/USAGE.md and its template explain the estimate and the budget.",
+      "verification": "Runner tests: context-cost prints every part and a total equal to their sum on a fixture with known file sizes; a startupTokenBudget below the total fails lint naming the largest part, and one above it passes; no budget means no lint check. The decision record contains both measurements. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-070",
+      "name": "Skill descriptions say when to use each skill",
+      "behavior": "An agent decides whether to load a skill from its one-line description alone, and descriptions that say what a skill does rather than when it is needed go unused: in sessions 105 to 111 the review, testing and verification skills were never loaded although their work was done. Every shipped skill's description is rewritten to start with when it applies, in the words a task usually arrives in (for example: Use before calling a feature done or opening its pull request, when ...). Lint requires every skill's description to contain the word when, and the write-skill skill says how to write one. AGENTS.md's skills list repeats the new descriptions. docs/USAGE.md and its template mention the rule.",
+      "verification": "Runner tests: lint rejects a skill whose description has no when and accepts one that has it; every shipped skill passes. The AGENTS.md skills list matches each shipped skill's description, which lint checks. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
+    },
+    {
+      "id": "feat-071",
+      "name": "Harness skills also appear as Claude Code native skills",
+      "behavior": "Claude Code offers the skills in .claude/skills/ by their descriptions and lets a user run them as /name, but the harness's skills live in skills/, so Claude Code only reaches them through AGENTS.md. npm run skills-sync writes .claude/skills/<name>/SKILL.md for every skill under skills/: the same name and description, and a body that says to load the skill with npm run skill -- <name>, so every load is still recorded for the session note (feat-060) and the content stays in one place. Lint fails when .claude/skills/ is out of sync with skills/ (a missing, extra or stale wrapper), naming the file and saying to run npm run skills-sync. create-harness writes the wrappers for a new project and harness-upgrade refreshes those for shipped skills; wrappers the adopter added for skills of its own that have no folder under skills/ are left alone. Other agents are unaffected: they keep loading skills through AGENTS.md. docs/USAGE.md, docs/TOOLS.md and their templates describe it.",
+      "verification": "Runner tests: skills-sync writes one wrapper per skill with matching name and description and a body naming npm run skill -- <name>; lint fails on a missing, extra or stale wrapper and passes after skills-sync; create-harness places the wrappers; harness-upgrade refreshes a stale wrapper for a shipped skill and leaves an adopter's unrelated .claude/skills entry alone. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-070"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
