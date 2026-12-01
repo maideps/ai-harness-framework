@@ -4627,7 +4627,7 @@ test("verify-feature: HEAD moving while the layers run fails instead of naming a
     { label: "Commits", cmd: `git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m untested && ${NODE} -e "console.log('[PASS] ok')"`, repair: "r" },
   ]);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = run(root, "verify-feature", ["feat-001", "--skip-review"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.stdout, /HEAD moved from \w+ to \w+ while the layers ran/);
     assert.ok(!existsSync(path.join(root, ".harness", "state", "feat-001.json")), "no evidence recorded");
