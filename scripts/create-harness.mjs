@@ -137,9 +137,14 @@ function instantiatePackageJson(root, { wasFreshlyCreated }) {
   pkg.version = "0.1.0";
   pkg.private = true;
   pkg.description = "TODO: describe your project";
+  // The framework's MIT license, its bin commands and its publish gate are the framework
+  // package's own; kept, an adopter that later drops "private" would publish them as its own (#130).
+  pkg.license = "UNLICENSED";
   delete pkg.files;
   delete pkg.publishConfig;
   delete pkg.repository;
+  delete pkg.bin;
+  if (pkg.scripts) delete pkg.scripts.prepublishOnly;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
 }
 
@@ -322,9 +327,10 @@ function main() {
   console.log("  1. Review and customize the project docs, README, and feature list.");
   console.log("  2. Declare product directories in .harness/manifest.json productRoots.");
   console.log(
-    "  3. package.json was given a private, instance-specific name — review LICENSE too: " +
-      "it was copied as MIT (the framework's own license). If this project's content isn't " +
-      "MIT, replace LICENSE with your own before publishing anything."
+    "  3. A new package.json was given a private, instance-specific name and license " +
+      "\"UNLICENSED\" — set its license, and review LICENSE: it was copied as MIT (the " +
+      "framework's own license). If this project's content isn't MIT, replace LICENSE with " +
+      "your own before publishing anything."
   );
   console.log("  4. Run node scripts/framework-check.mjs progress-update after customizing feature declarations.");
   console.log("  5. Run ./init.sh, then npm run check.");

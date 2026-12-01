@@ -20,7 +20,7 @@ function cleanup(root) {
 // same npm name, same publishConfig.access=public, same repository URL —
 // so a fresh instance was indistinguishable from the framework itself.
 
-test("adopt: a brand-new target gets an instance-specific, private package.json", () => {
+test("adopt: a brand-new target gets an instance-specific, private, unlicensed package.json without bin (#130)", () => {
   const root = fixture("fresh");
   try {
     adopt(root, { skipExisting: true });
@@ -34,8 +34,14 @@ test("adopt: a brand-new target gets an instance-specific, private package.json"
     assert.equal(pkg.version, "0.1.0");
     assert.equal(pkg.description, "TODO: describe your project");
     assert.equal(pkg.files, undefined);
+    // #130: the framework's license, bin commands and publish gate are not the adopter's.
+    assert.equal(pkg.license, "UNLICENSED");
+    assert.equal(pkg.bin, undefined);
+    assert.equal(pkg.scripts.prepublishOnly, undefined);
     // The reusable command surface must still come from the framework.
-    assert.deepEqual(pkg.scripts, frameworkPkg.scripts);
+    const frameworkScripts = { ...frameworkPkg.scripts };
+    delete frameworkScripts.prepublishOnly;
+    assert.deepEqual(pkg.scripts, frameworkScripts);
   } finally {
     cleanup(root);
   }
