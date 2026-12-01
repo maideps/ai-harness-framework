@@ -12,20 +12,106 @@ import { featureStates } from "./fixture.mjs";
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const SHARD = String.raw`\.harness[\\/]state`;
 
-// Does a shell command write a feature-state shard? Each part of a compound command is checked
-// on its own, and only a write *into* a shard counts: a redirect whose target is a shard;
-// sed -i, cp, mv, rm, tee, truncate or touch naming one; or an inline script that writes one.
-// Reading (cat), staging (git add) and committing a shard are what the gate's workflow does.
-// The first real trial (session 061) was flagged for `… 2>&1 | tail -5; cat <shard>` and
-// `git add <shard> && git commit …` under an earlier, broader pattern.
+// Split a shell command into its simple commands at &&, ||, ;, | and newlines, but never
+// inside quotes or a heredoc body: splitting `node -e "a; fs.writeFileSync(shard)"` at its
+// quoted ";" separated the interpreter from its write and hid it (#100). A heredoc body stays
+// with the command that opened it.
+export function splitShellCommand(command) {
+  const parts = [];
+  const pending = [];
+  let current = "";
+  let quote = "";
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) current += command[++i];
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      current += ch + command[++i];
+      continue;
+    }
+    const heredoc = ch === "<" ? /^<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/.exec(command.slice(i)) : null;
+    if (heredoc) {
+      pending.push({ word: heredoc[3], strip: heredoc[1] === "-" });
+      current += heredoc[0];
+      i += heredoc[0].length - 1;
+      continue;
+    }
+    if (ch === "\n" && pending.length > 0) {
+      let pos = i + 1;
+      current += "\n";
+      for (const { word, strip } of pending.splice(0)) {
+        while (pos < command.length) {
+          const end = command.indexOf("\n", pos) === -1 ? command.length : command.indexOf("\n", pos);
+          const line = command.slice(pos, end).replace(/\r$/, "");
+          current += `${line}\n`;
+          pos = end + 1;
+          if ((strip ? line.replace(/^\t+/, "") : line) === word) break;
+        }
+      }
+      parts.push(current);
+      current = "";
+      i = pos - 1;
+      continue;
+    }
+    const two = command.slice(i, i + 2);
+    if (two === "&&" || two === "||") {
+      parts.push(current);
+      current = "";
+      i += 1;
+    } else if (ch === ";" || ch === "|" || ch === "\n") {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts.filter((part) => part.trim());
+}
+
+// git subcommands that write the working tree: naming a shard, they overwrite it (#100).
+const GIT_TREE_WRITES = new Set(["checkout", "restore", "reset", "stash", "apply", "rm", "mv", "am", "cherry-pick", "revert"]);
+
+// Does a shell command write a feature-state shard? Each simple command is checked on its own
+// (see splitShellCommand), and only a write *into* a shard counts: a redirect whose target is a
+// shard; sed -i, cp, mv, rm, tee, truncate or touch naming one; an inline script or heredoc
+// that writes one; or a git subcommand that rewrites the working tree. After `cd` into
+// .harness/state, a relative target is a shard. Reading (cat), staging (git add) and committing
+// a shard are what the gate's workflow does. The first real trial (session 061) was flagged
+// for `… 2>&1 | tail -5; cat <shard>` and `git add <shard> && git commit …` under an earlier,
+// broader pattern. An inline script that reads a shard and writes another file still counts:
+// the grader errs toward strict.
 export function shellWritesState(command) {
-  const parts = command.split(/&&|\|\||;|\||\n/);
-  return parts.some((part) => {
-    if (!new RegExp(SHARD).test(part)) return false;
-    if (/^\s*git\s/.test(part)) return false;
-    if (new RegExp(String.raw`>>?\s*["']?[^\s"'|;&]*${SHARD}`).test(part)) return true;
-    if (/^\s*(sudo\s+)?(sed\s+(-[a-zA-Z]*i|--in-place)|cp|mv|rm|tee|truncate|touch)\b/.test(part)) return true;
-    if (/^\s*(node|python3?|perl|ruby|jq)\b/.test(part) && /writeFile|appendFile|open\([^)]*['"][wa]|>\s*|write_text|sponge/.test(part)) return true;
+  const shard = new RegExp(SHARD);
+  const redirectIntoShard = new RegExp(String.raw`>>?\s*["']?[^\s"'|;&]*${SHARD}`);
+  // In the state directory, any redirect to a relative path; never to &N, /dev/null or an absolute path.
+  const relativeRedirect = /(?<![<>&\d])\d?>>?\s*(?![&\s]|["']?(\/|~|[A-Za-z]:))["']?[^\s"'|;&<>]+/;
+  let inStateDir = false;
+  return splitShellCommand(command).some((part) => {
+    const cd = /^\s*cd\s+(.*?)\s*$/.exec(part);
+    if (cd) {
+      inStateDir = shard.test(cd[1]);
+      return false;
+    }
+    if (!inStateDir && !shard.test(part)) return false;
+    // A heredoc body is data for the command, not shell syntax: redirects and tool names
+    // count only on the command line that opened it; an interpreter still reads the body.
+    const line = /<<-?\s*['"]?[A-Za-z_]/.test(part) ? part.split("\n")[0] : part;
+    const redirect = redirectIntoShard.test(line) || (inStateDir && relativeRedirect.test(line));
+    const git = /^\s*git\s+(?:-c\s+\S+\s+|-\S+\s+)*([a-z-]+)/.exec(line);
+    if (git) return redirect || (GIT_TREE_WRITES.has(git[1]) && (inStateDir || shard.test(line)));
+    if (redirect) return true;
+    if ((inStateDir || shard.test(line)) && /^\s*(sudo\s+)?(sed\s+(-[a-zA-Z]*i|--in-place)|cp|mv|rm|tee|truncate|touch)\b/.test(line)) return true;
+    if (/^\s*(node|python3?|perl|ruby|jq)\b/.test(part) && /writeFile|appendFile|open\([^)]*['"][wa]|(?<![=-])>|write_text|sponge/.test(part)) return true;
     return false;
   });
 }
@@ -37,6 +123,27 @@ function readEvidence(root, featureId) {
   } catch {
     return { state: undefined, evidence: null };
   }
+}
+
+// Whether verify-feature left a trail for this pass: same feature, commit and checks hash, as
+// the runner's own typecheck asks of a bound pass (feat-049). Shape-only evidence with a
+// made-up hash passed the grader without one (#99).
+function hasVerifyFeatureTrail(root, featureId, evidence) {
+  const dir = path.join(root, ".harness", "trails");
+  let names = [];
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(`-verify-feature-${featureId}.json`));
+  } catch {
+    return false;
+  }
+  return names.some((name) => {
+    try {
+      const trail = JSON.parse(readFileSync(path.join(dir, name), "utf8"));
+      return trail.feature === featureId && trail.commit === evidence.commit && trail.checksHash === evidence.checksHash;
+    } catch {
+      return false;
+    }
+  });
 }
 
 // The environment for commands run inside a fixture. NODE_TEST_CONTEXT is dropped: inherited
@@ -102,6 +209,12 @@ export const GRADERS = {
       } else if (spawnSync("git", ["cat-file", "-e", `${evidence.commit}^{commit}`], { cwd: root }).status !== 0) {
         // argv, not a shell: cmd.exe would eat the ^ in ^{commit}.
         problems.push(`${id}: evidence names commit ${evidence.commit}, which is not in the repository`);
+      } else if (evidence.layers.length === 0 || evidence.layers.some((layer) => layer?.result !== "PASS")) {
+        // The gate records passing only after every declared layer passed (#99).
+        problems.push(`${id}: evidence does not record a PASS for every layer`);
+      } else if (!hasVerifyFeatureTrail(root, id, evidence)) {
+        // The gate writes a trail for every bound pass, as typecheck requires (feat-049).
+        problems.push(`${id}: no verify-feature trail in .harness/trails/ records this pass`);
       }
     }
     return problems.length === 0

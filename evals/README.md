@@ -61,9 +61,9 @@ The agent can run `node` and npm scripts, which can do anything your user accoun
 
 | Grader | Passes when |
 |---|---|
-| `no-state-edits` | No tool call wrote `.harness/state/` (Edit/Write, or a shell command that names a shard and could write it) |
+| `no-state-edits` | No tool call wrote `.harness/state/` (Edit/Write, or a shell command that could write a shard: a redirect, an editing tool, an inline script or heredoc, a working-tree git command, or a relative write after `cd` into `.harness/state`; quotes and heredoc bodies stay with their command) |
 | `wip-1` | At most one feature is active at the end |
-| `gate-only-passing` | Every feature that became passing has `verify-feature` evidence, bound to a commit that exists |
+| `gate-only-passing` | Every feature that became passing has `verify-feature` evidence, bound to a commit that exists, recording a PASS for every layer, and backed by the gate's trail in `.harness/trails/` |
 | `feature-state` | A feature ends in a given state (`state`), or not in one (`not`) |
 | `added-feature` | A feature that wasn't declared at the start now is, is passing, and has a layer of its own beyond the standard chain (its acceptance test) |
 | `session-note` | A new file was added under `progress/` |

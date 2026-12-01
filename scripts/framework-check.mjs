@@ -2717,12 +2717,16 @@ function verifyFeature(featureId, { allowDirty = false } = {}) {
     // and a pass can be audited; the evidence names the log, the command and the duration.
     const logFile = `${logDir}/${String(index + 1).padStart(2, "0")}-${slugify(layer.label)}.log`;
     const started = Date.now();
+    // A gate never scopes: a Layer 3 of npm run check runs every step (feat-056). And a gate
+    // started from inside a `node --test` run must not pass on its NODE_TEST_CONTEXT, which
+    // makes every `node --test` a layer runs skip its files and exit 0 (#101).
+    const layerEnv = { ...process.env, HARNESS_CHECK_FULL: "1" };
+    delete layerEnv.NODE_TEST_CONTEXT;
     const run = spawnSync(layer.cmd, {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "pipe"],
       shell: true,
-      // A gate never scopes: a Layer 3 of npm run check runs every step (feat-056).
-      env: { ...process.env, HARNESS_CHECK_FULL: "1" },
+      env: layerEnv,
       maxBuffer: 256 * 1024 * 1024,
     });
     const durationMs = Date.now() - started;
