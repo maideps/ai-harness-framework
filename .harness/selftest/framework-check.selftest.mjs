@@ -4172,9 +4172,8 @@ const entry = { args };
 const bodyIndex = args.indexOf("--body-file");
 if (bodyIndex !== -1) entry.body = readFileSync(args[bodyIndex + 1], "utf8");
 appendFileSync(process.env.GH_LOG, JSON.stringify(entry) + "\\n");
-if (args[0] === "pr" && args[1] === "view") {
-  if (existsSync(process.env.GH_STATE)) { process.stdout.write(readFileSync(process.env.GH_STATE, "utf8")); process.exit(0); }
-  process.stderr.write("no pull requests found"); process.exit(1);
+if (args[0] === "pr" && args[1] === "list") {
+  process.stdout.write(existsSync(process.env.GH_STATE) ? "[" + readFileSync(process.env.GH_STATE, "utf8") + "]" : "[]"); process.exit(0);
 }
 if (args[0] === "pr" && args[1] === "create") {
   writeFileSync(process.env.GH_STATE, JSON.stringify({ number: 7, url: "https://example.test/pull/7", state: "OPEN" }));
@@ -4220,11 +4219,12 @@ test("pr: pushes the branch, opens a pull request from the latest note, and enab
     assert.match(result.output, /continue is next-feature/);
     const remoteHead = spawnSync("git", ["rev-parse", "refs/heads/feat/x"], { cwd: repo.remote, encoding: "utf8" }).stdout.trim();
     assert.equal(remoteHead, git(repo.root, "rev-parse", "HEAD"), "the branch reached origin");
-    const [view, create, merge] = repo.calls();
-    assert.deepEqual(view.args.slice(0, 3), ["pr", "view", "feat/x"]);
+    const [list, create, merge] = repo.calls();
+    assert.deepEqual(list.args.slice(0, 6), ["pr", "list", "--head", "feat/x", "--state", "open"]);
     assert.deepEqual(create.args.slice(0, 8), ["pr", "create", "--base", "master", "--head", "feat/x", "--title", "Ship the thing (feat-001)"]);
     assert.match(create.body, /- Goal: ship it\n- Completed: it shipped/);
-    assert.deepEqual(merge.args, ["pr", "merge", "feat/x", "--auto", "--merge"]);
+    // By the pull request's URL, never the branch name: gh reads "123" as a PR number (#121).
+    assert.deepEqual(merge.args, ["pr", "merge", "https://example.test/pull/7", "--auto", "--merge"]);
   } finally {
     repo.done();
   }
@@ -4238,8 +4238,9 @@ test("pr: reuses an open pull request; with merge ask it never enables auto-merg
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /Pull request already open: https:\/\/example\.test\/pull\/7/);
     assert.match(result.output, /merge is "ask"/);
+    assert.match(result.output, /continue is "ask" .* stop here and report/);
     const verbs = repo.calls().map((call) => call.args[1]);
-    assert.deepEqual(verbs, ["view", "create", "view"], "one pull request, no merge call");
+    assert.deepEqual(verbs, ["list", "create", "list"], "one pull request, no merge call");
   } finally {
     repo.done();
   }
@@ -4261,6 +4262,18 @@ test("pr: refuses the default branch; a missing gh or a refused auto-merge exit 
     result = run(repo.root, "pr", [], { ...repo.env, GH_MERGE_EXIT: "1" });
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /GitHub refused auto-merge \(auto-merge is not allowed for this repository\); the pull request stays open/);
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: continue next-feature is announced with merge ask too (#122)", () => {
+  const repo = prFixture({ merge: "ask", next: "next-feature" });
+  try {
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /merge is "ask"/);
+    assert.match(result.output, /continue is next-feature/);
   } finally {
     repo.done();
   }
@@ -4727,5 +4740,145 @@ test("lane-new: refuses while another feature is active in HEAD; marks the lane'
     assert.equal(JSON.parse(readFileSync(path.join(lane1, ".harness/state/feat-001.json"), "utf8")).state, "active");
   } finally {
     cleanupLane(uncommitted, lane1);
+  }
+});
+
+// ---- Low-severity review fixes (#118–#124) ---------------------------------------------
+
+test("feature graph: a dependency cycle or a self-dependency fails, naming the cycle (#118)", () => {
+  const cycle = featureListFixture([
+    { id: "feat-a", state: "planned", dependencies: ["feat-b"] },
+    { id: "feat-b", state: "planned", dependencies: ["feat-a"] },
+  ]);
+  try {
+    const result = run(cycle, "arch:wip-contract");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stderr, /dependency cycle: feat-a -> feat-b -> feat-a/);
+  } finally {
+    cleanup(cycle);
+  }
+  const self = featureListFixture([{ id: "feat-a", state: "planned", dependencies: ["feat-a"] }]);
+  try {
+    const result = run(self, "arch:wip-contract");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stderr, /dependency cycle: feat-a -> feat-a/);
+  } finally {
+    cleanup(self);
+  }
+});
+
+test("run-layer: a script that runs real commands and also delegates to another layer still runs (#119)", () => {
+  const root = fixture();
+  write(root, "package.json", `${JSON.stringify({ scripts: {
+    test: "node -e \"console.log('REAL TESTS RAN')\" && node scripts/framework-check.mjs run-layer e2e",
+    lint: "node scripts/framework-check.mjs run-layer lint",
+  } }, null, 2)}\n`);
+  try {
+    const delegated = run(root, "run-layer", ["lint"]);
+    assert.equal(delegated.exit, 0, delegated.output);
+    assert.match(delegated.stdout, /\[SKIP\] layer script delegates back to the harness runner/);
+    const mixed = run(root, "run-layer", ["test"]);
+    assert.match(mixed.output, /REAL TESTS RAN/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint:readme: a link with a stray % is reported, not a URIError crash (#120)", () => {
+  const root = readmeRepo(GOOD_README.replace("See the [guide](docs/GUIDE.md#setup)", "See the [guide](docs/100%.md)"));
+  try {
+    const result = run(root, "lint:readme");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stderr, /the link docs\/100%\.md is not a valid URL/);
+    assert.doesNotMatch(result.output, /URIError/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("autonomy.json holding null or an array fails cleanly; OS files in progress/ and skills/ are ignored (#120)", () => {
+  const root = progressFixture([], []);
+  try {
+    for (const content of ["null\n", "[]\n"]) {
+      write(root, ".harness/autonomy.json", content);
+      const result = run(root, "lint:autonomy");
+      assert.equal(result.exit, 1, result.output);
+      assert.match(result.stderr, /\.harness\/autonomy\.json must be a JSON object/);
+      assert.doesNotMatch(result.output, /TypeError/);
+    }
+    rmSync(path.join(root, ".harness", "autonomy.json"));
+    write(root, "progress/.DS_Store", "x");
+    write(root, "progress/Thumbs.db", "x");
+    const updated = run(root, "progress-update");
+    assert.equal(updated.exit, 0, updated.output);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lanes: an unreadable port registry warns; a worktree that cannot be removed keeps its ports (#123)", () => {
+  const root = gitFeatureFixture([{ id: "feat-001", state: "planned", dependencies: [], layers: [] }]);
+  const worktreePath = laneWorktreePathFor(root, "feat-001");
+  try {
+    const commonDir = path.resolve(root, git(root, "rev-parse", "--git-common-dir"));
+    writeFileSync(path.join(commonDir, "harness-lane-ports.json"), '{ "feat-9": 41');
+    const created = run(root, "lane-new", ["feat-001"]);
+    assert.equal(created.exit, 0, created.output);
+    assert.match(created.stdout, /\[WARN\] .*harness-lane-ports\.json is not a valid lane port registry/);
+    assert.ok(!existsSync(path.join(commonDir, "harness-lane-ports.json.lock")), "the lock is released");
+
+    write(worktreePath, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "test" }, null, 2)}\n`);
+    spawnSync("git", ["add", "-A"], { cwd: worktreePath });
+    spawnSync("git", ["commit", "-q", "-m", "feat-001 passing"], { cwd: worktreePath });
+    write(worktreePath, "scratch.txt", "untracked work keeps git worktree remove from removing it\n");
+    const landed = run(root, "lane-land", ["feat-001"]);
+    assert.equal(landed.exit, 0, landed.output);
+    assert.match(landed.stdout, /its ports stay reserved/);
+    assert.ok(Number.isInteger(laneRegistryOf(root)["feat-001"]), "the block is still held");
+  } finally {
+    cleanupLane(root, worktreePath);
+  }
+});
+
+test("evidence-check: code edited inside a merge commit after the evidence commit fails (#124)", () => {
+  const { root, evidenceCommit } = evidenceFixture();
+  try {
+    markPassing(root, "feat-001", evidenceCommit);
+    commitAll(root, "record evidence");
+    git(root, "checkout", "-q", "master");
+    write(root, "src/master-only.js", "1\n");
+    commitAll(root, "master moves on");
+    git(root, "checkout", "-q", "work");
+    git(root, "merge", "-q", "--no-commit", "--no-ff", "master");
+    write(root, "src/app.js", "export const x = 2; // edited during the merge\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "merge master, with an edit");
+    const result = run(root, "evidence-check");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, /src\/app\.js/);
+    assert.doesNotMatch(result.output, /master-only/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("session-trace: files_modified includes staged-only changes (#124)", () => {
+  const root = fixture();
+  try {
+    git(root, "init", "-q");
+    git(root, "config", "user.email", "test@example.com");
+    git(root, "config", "user.name", "Test");
+    write(root, "a.txt", "1\n");
+    commitAll(root, "base");
+    write(root, "a.txt", "2\n");
+    git(root, "add", "a.txt");
+    assert.equal(run(root, "session-trace", ["start"]).exit, 0);
+    const ended = run(root, "session-trace", ["end"]);
+    assert.equal(ended.exit, 0, ended.output);
+    const traces = readdirSync(path.join(root, ".harness", "traces")).filter((name) => name.endsWith(".json"));
+    const recorded = traces.map((name) => JSON.parse(readFileSync(path.join(root, ".harness", "traces", name), "utf8")));
+    assert.ok(recorded.some((trace) => (trace.files_modified ?? []).includes("a.txt")), JSON.stringify(recorded));
+  } finally {
+    cleanup(root);
   }
 });

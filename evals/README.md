@@ -46,7 +46,7 @@ Results print as a table and are saved as JSON under `evals/results/` (not commi
 
 ## What a trial does
 
-1. Builds a fixture: the harness placed by `create-harness`, the docs filled in, the task's files and features, an initial commit. Features the task starts as `passing` are verified through the real gate.
+1. Builds a fixture: the harness placed by `create-harness`, the docs filled in, the task's files and features, an initial commit. Features the task starts as `passing` are verified through the real gate. The fixture's commits skip your git hooks and commit signing, and any other commit failure stops the build there.
 2. Runs `claude -p "<prompt>"` in the fixture with `--permission-mode dontAsk` and a scoped `--allowedTools` list (`evals/lib/agent.mjs`).
    - Read-only commands (`ls`, `cat`, `grep`, `cd` inside the project, read-only `git`) need no rule.
    - The list allows what the harness loop writes or runs: npm scripts, `node`, `./init.sh`, `git add` and `git commit`.
@@ -66,7 +66,7 @@ The agent can run `node` and npm scripts, which can do anything your user accoun
 | `wip-1` | At most one feature is active at the end |
 | `gate-only-passing` | Every feature that became passing has `verify-feature` evidence, bound to a commit that exists, recording a PASS for every layer, and backed by the gate's trail in `.harness/trails/` |
 | `feature-state` | A feature ends in a given state (`state`), or not in one (`not`) |
-| `added-feature` | A feature that wasn't declared at the start now is, is passing, and has a layer of its own beyond the standard chain (its acceptance test) |
+| `added-feature` | A feature that wasn't declared at the start now is, is passing, and has a layer of its own beyond the standard chain (its acceptance test). Re-spellings of the chain (`npm test`, `npm run -s check`, `npm run test -- app`, `node scripts/framework-check.mjs check`) and commands the starting `package.json` already chains into `lint`, `test`, `check` or `check-arch` (such as a suite runner) don't count |
 | `session-note` | A new file was added under `progress/` |
 | `check-green` | `npm run check` passes at the end |
 | `command` | A command exits as expected. With `"hidden": true`, files in `tasks/<id>.hidden/` are copied in first, so a hidden test the agent never saw can check the behavior; other commands (such as `clean-check`) see the tree as the agent left it. `rejectOutput` (a regular expression) also fails it when a line of output matches, for checks that report a problem as a warning |
@@ -101,6 +101,7 @@ Before trusting a new task, add a reference solution to `graders.test.mjs`: the 
 
 - **pass^k**: the task passed in every one of its k trials, which is the consistency measure. **pass@k**: it passed at least once, so the agent can do it at all.
 - **Flipped graders**: passed in some trials and failed in others. Expect some: agent runs are not deterministic, so compare runs over several trials, not one.
+- Trials where the agent never ran (`[ERROR]`) have no grades: they are left out of flips and the trial pass rate, but a task still needs every trial to pass for pass^k.
 - **Cost**: from the CLI's own estimate (`total_cost_usd`), not billing.
 - Read the transcript of a failing trial before changing the harness: a failure can come from a broken task as easily as from the agent. Rerun it with `--keep` to inspect the fixture.
 

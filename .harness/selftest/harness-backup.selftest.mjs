@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   createBackup,
@@ -198,6 +200,70 @@ test("pinBackup: throws a clear error for an unknown backup id", () => {
     assert.throws(() => pinBackup(root, "does-not-exist", true), /backup does-not-exist not found/);
   } finally {
     cleanup(root);
+  }
+});
+
+// #127: "pin .." resolved to .harness/manifest.json and rewrote it; "restore .." crashed.
+test("pinBackup / restoreBackup: an id that is not a backup id never reaches a file outside the backups folder (#127)", () => {
+  const root = adopterFixture();
+  const manifest = `${JSON.stringify({ harness: "x" })}\n`;
+  write(root, ".harness/manifest.json", manifest);
+  try {
+    for (const id of ["..", "../..", "../../x"]) {
+      assert.throws(() => pinBackup(root, id, true), new RegExp(`backup ${id.replace(/\./g, "\\.")} not found`));
+      assert.throws(() => restoreBackup(root, id), /not found/);
+    }
+    assert.equal(readFileSync(path.join(root, ".harness", "manifest.json"), "utf8"), manifest);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("restoreBackup: refuses a backup that records a path outside the root, before writing anything (#127)", () => {
+  const harnessRoot = harnessFixture();
+  const parent = adopterFixture();
+  const root = path.join(parent, "adopter");
+  write(root, "AGENTS.md", "before\n");
+  write(parent, "outside.txt", "not the adopter's\n");
+  try {
+    const backup = createBackup(root, SURFACES, harnessRoot);
+    const manifestPath = path.join(root, ".harness", "backups", backup.id, "manifest.json");
+    const recorded = JSON.parse(readFileSync(manifestPath, "utf8"));
+    recorded.files.push({ path: "../outside.txt", existed: false, checksum: null });
+    writeFileSync(manifestPath, JSON.stringify(recorded), "utf8");
+    write(root, "AGENTS.md", "after\n");
+
+    assert.throws(() => restoreBackup(root, backup.id), /outside/);
+    assert.equal(readFileSync(path.join(parent, "outside.txt"), "utf8"), "not the adopter's\n");
+    assert.equal(readFileSync(path.join(root, "AGENTS.md"), "utf8"), "after\n", "nothing is restored");
+  } finally {
+    cleanup(harnessRoot, parent);
+  }
+});
+
+const BACKUP_CLI =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "harness-backup.mjs");
+
+// #126: harness-upgrade runs from the framework clone against another directory, so the
+// commands must reach that directory's backups, not the current directory's.
+test("harness-backup CLI: list, pin and restore act on the repo-dir argument, not the current directory (#126)", () => {
+  const harnessRoot = harnessFixture();
+  const root = adopterFixture();
+  const elsewhere = adopterFixture();
+  const cli = (...args) => spawnSync(process.execPath, [BACKUP_CLI, ...args], { cwd: elsewhere, encoding: "utf8" });
+  write(root, "AGENTS.md", "before the upgrade\n");
+  try {
+    const backup = createBackup(root, SURFACES, harnessRoot);
+    write(root, "AGENTS.md", "after the upgrade\n");
+    assert.ok(cli("list", root).stdout.includes(backup.id));
+    const pinned = cli("pin", backup.id, root);
+    assert.equal(pinned.status, 0, pinned.stderr);
+    assert.equal(listBackups(root)[0].pinned, true);
+    const restored = cli("restore", backup.id, root);
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(readFileSync(path.join(root, "AGENTS.md"), "utf8"), "before the upgrade\n");
+    assert.ok(!existsSync(path.join(elsewhere, ".harness")));
+  } finally {
+    cleanup(harnessRoot, root, elsewhere);
   }
 });
 

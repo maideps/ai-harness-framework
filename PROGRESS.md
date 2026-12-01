@@ -132,4 +132,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 112 — 2026-12-01 — Fix the nine high-severity review issues (#93–#101)](progress/112-2026-12-01.md)
 - [Session 113 — 2026-12-01 — feat-066: an independent review in a fresh context is part of the gate](progress/113-2026-12-01.md)
 - [Session 114 — 2026-12-01 — Fix the sixteen medium-severity review issues (#102–#117)](progress/114-2026-12-01.md)
+- [Session 115 — 2026-12-01 — Fix the twenty low-severity review issues (#118–#137)](progress/115-2026-12-01.md)
 <!-- END GENERATED PROGRESS -->

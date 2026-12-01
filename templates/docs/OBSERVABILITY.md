@@ -60,4 +60,4 @@ What it cannot see: subjects edited by hand (a squash subject without `(#N)`, a 
 make sweep         # or: npm run sweep [-- --older-than N]
 ```
 
-The sweep (default threshold: 30 days) archives old session traces to `.harness/traces/archive/`, prunes orphaned `.tmp` files from interrupted merges and stale open session records, and reports structural drift against the manifest (report-only). It never touches instance state — feature list, docs, and decisions are never modified by a sweep.
+The sweep (default threshold: 30 days) archives old session traces to `.harness/traces/archive/` (open records without a `session_end` too, dated by their start), prunes orphaned `.tmp` files from interrupted merges once they are also older than the threshold, and reports structural drift against the manifest (report-only). It never touches instance state — feature list, docs, and decisions are never modified by a sweep.

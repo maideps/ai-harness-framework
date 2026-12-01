@@ -34,7 +34,8 @@ export function renderHarnessDocs(makefile, packageJson) {
 
 export function generateHarnessDocs(root = process.cwd()) {
   const makefile = readFileSync(path.join(root, "Makefile"), "utf8");
-  const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  // npm accepts a leading BOM, and PowerShell 5.1's Set-Content -Encoding utf8 writes one (#129).
+  const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8").replace(/^﻿/, ""));
   const outputPath = path.join(root, "docs", "HARNESS.md");
   mkdirSync(path.dirname(outputPath), { recursive: true });
   const content = renderHarnessDocs(makefile, packageJson);

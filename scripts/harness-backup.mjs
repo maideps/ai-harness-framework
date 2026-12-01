@@ -14,10 +14,13 @@
 // recent one. Retention: keep the 5 most recent *unpinned* backups; pinned
 // backups are never pruned.
 //
-//   node scripts/harness-backup.mjs list
-//   node scripts/harness-backup.mjs pin <backup-id>
-//   node scripts/harness-backup.mjs unpin <backup-id>
-//   node scripts/harness-backup.mjs restore <backup-id|latest>
+//   node scripts/harness-backup.mjs list [repo-dir]
+//   node scripts/harness-backup.mjs pin <backup-id> [repo-dir]
+//   node scripts/harness-backup.mjs unpin <backup-id> [repo-dir]
+//   node scripts/harness-backup.mjs restore <backup-id|latest> [repo-dir]
+//
+// repo-dir defaults to the current directory. harness-upgrade runs from the framework clone
+// against another directory, so the restore command it prints names that directory (#126).
 
 import { createHash } from "node:crypto";
 import {
@@ -86,7 +89,12 @@ function backupsRoot(root) {
   return path.join(root, BACKUPS_DIR);
 }
 
+// Backup ids are createdAt with ":" and "." replaced. Anything else ("..", "../../x") would
+// resolve to a manifest.json outside the backups folder, which pin would then rewrite (#127).
+const BACKUP_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+
 function readManifest(root, id) {
+  if (!BACKUP_ID.test(id)) return null;
   const manifestPath = path.join(backupsRoot(root), id, "manifest.json");
   if (!existsSync(manifestPath)) return null;
   return JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -188,12 +196,19 @@ export function resolveBackupId(root, id) {
 
 // Restores every file recorded in the backup: existed=true writes the
 // snapshotted content back; existed=false removes the file (reverting
-// whatever the operation created that did not exist before it ran).
+// whatever the operation created that did not exist before it ran). A recorded path that
+// resolves outside root refuses the whole restore before anything is written (#127).
 export function restoreBackup(root, id) {
   const resolvedId = resolveBackupId(root, id);
   const manifest = readManifest(root, resolvedId);
   if (!manifest) {
     throw new Error(`backup ${resolvedId} not found`);
+  }
+  for (const file of manifest.files) {
+    const rel = path.relative(path.resolve(root), path.resolve(root, file.path));
+    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      throw new Error(`backup ${resolvedId} records ${file.path}, which is outside ${root}; nothing was restored`);
+    }
   }
   let restored = 0;
   let removed = 0;
@@ -213,8 +228,9 @@ export function restoreBackup(root, id) {
 }
 
 function main() {
-  const [subcommand, arg] = process.argv.slice(2);
-  const root = process.cwd();
+  const [subcommand, ...rest] = process.argv.slice(2);
+  const arg = subcommand === "list" ? undefined : rest[0];
+  const root = path.resolve((subcommand === "list" ? rest[0] : rest[1]) ?? ".");
 
   if (subcommand === "list") {
     const backups = listBackups(root);
@@ -231,7 +247,7 @@ function main() {
 
   if (subcommand === "pin" || subcommand === "unpin") {
     if (!arg) {
-      console.error(`usage: node scripts/harness-backup.mjs ${subcommand} <backup-id>`);
+      console.error(`usage: node scripts/harness-backup.mjs ${subcommand} <backup-id> [repo-dir]`);
       process.exit(1);
     }
     try {
@@ -246,7 +262,7 @@ function main() {
 
   if (subcommand === "restore") {
     if (!arg) {
-      console.error("usage: node scripts/harness-backup.mjs restore <backup-id|latest>");
+      console.error("usage: node scripts/harness-backup.mjs restore <backup-id|latest> [repo-dir]");
       process.exit(1);
     }
     try {
@@ -259,7 +275,7 @@ function main() {
     return;
   }
 
-  console.error("usage: node scripts/harness-backup.mjs list|pin <id>|unpin <id>|restore <id|latest>");
+  console.error("usage: node scripts/harness-backup.mjs list|pin <id>|unpin <id>|restore <id|latest> [repo-dir]");
   process.exit(1);
 }
 

@@ -249,8 +249,24 @@ export const GRADERS = {
     const added = declared.filter((feature) => !(baseline.features ?? []).includes(feature.id));
     if (added.length === 0) return { pass: false, detail: "no new feature was declared in feature_list.json" };
     const states = featureStates(root);
-    // The reduced chain starts with check-arch since feat-040, with typecheck before it.
-    const standard = (cmd) => ["npm run lint", "npm run test", "npm run check", "npm run check-arch"].includes(cmd) || /^npm run (check-arch|typecheck) && /.test(cmd);
+    // Re-spellings of the standard chain are not a layer of the feature's own either (#136):
+    // `npm test`, `npm run -s check`, `npm run test -- app`, the runner called directly, and a
+    // command the starting package.json already chains into one of these scripts (a suite runner
+    // such as `node app/run-tests.mjs`).
+    const STANDARD = ["lint", "test", "check", "check-arch"];
+    const pkg = spawnSync("git", ["show", `${baseline.commit}:package.json`], { cwd: root, encoding: "utf8" });
+    let scripts = {};
+    try {
+      scripts = JSON.parse(pkg.stdout).scripts ?? {};
+    } catch {
+      // no package.json at the start: nothing chained
+    }
+    const chained = new Set(STANDARD.flatMap((name) => String(scripts[name] ?? "").split("&&").map((part) => part.trim())));
+    const standard = (cmd) => {
+      const normal = cmd.trim().replace(/^npm test\b/, "npm run test").replace(/^node scripts\/framework-check\.mjs /, "npm run ").replace(/^npm run (?:(?:-s|--silent) )+/, "npm run ").replace(/ -- .*$/, "");
+      // The reduced chain starts with check-arch since feat-040, with typecheck before it.
+      return STANDARD.some((name) => normal === `npm run ${name}`) || chained.has(normal) || /^npm run (check-arch|typecheck) && /.test(normal);
+    };
     const problems = [];
     for (const feature of added) {
       if (states[feature.id] !== "passing") problems.push(`${feature.id} is ${states[feature.id] ?? "planned"}, not passing`);

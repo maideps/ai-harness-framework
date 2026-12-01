@@ -21,22 +21,19 @@ const FILLED_DOCS = {
   "docs/quality-document.md": "# Quality\n\nNothing rated yet.\n",
 };
 
-function run(cmd, args, cwd, { allowFail = false } = {}) {
+function run(cmd, args, cwd) {
   // NODE_TEST_CONTEXT from a `node --test` parent would make the fixture's own tests skip.
   const env = { ...process.env, CW_INIT_SH: "" };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(cmd, args, { cwd, encoding: "utf8", env });
   const exit = result.error ? 1 : (result.status ?? 1);
-  if (exit !== 0 && !allowFail) {
+  if (exit !== 0) {
     throw new Error(`fixture: ${cmd} ${args.join(" ")} failed (exit ${exit})\n${result.stdout ?? ""}${result.stderr ?? ""}`);
   }
   return { exit, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
 const runner = (root, ...args) => run(process.execPath, [path.join("scripts", "framework-check.mjs"), ...args], root);
-// Fixture features have nothing open to clarify (feat-054): record none before activating.
-const NO_CLARIFICATIONS = path.join(mkdtempSync(path.join(os.tmpdir(), "eval-clarify-")), "none.json");
-writeFileSync(NO_CLARIFICATIONS, "[]", "utf8");
 const git = (root, ...args) => run("git", [...GIT_IDENTITY, ...args], root);
 
 // A file's content is text, or { "base64": "..." } for a binary file such as an image (feat-046).
@@ -51,8 +48,11 @@ function writeFiles(root, files = {}) {
 
 function commitAll(root, message) {
   git(root, "add", "-A");
-  // Nothing to commit is fine: a step may only touch ignored files.
-  run("git", [...GIT_IDENTITY, "commit", "-q", "-m", message], root, { allowFail: true });
+  // Nothing to commit is fine: a step may only touch ignored files. Any other failure stops the
+  // build here, and the developer's own hooks and signing settings stay out of the fixture: a
+  // hidden failed commit surfaced later as a confusing rev-parse or verify-feature error (#137).
+  if (git(root, "status", "--porcelain").output.trim() === "") return;
+  git(root, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
 }
 
 // A task feature becomes a real declaration through the runner's own add-feature, so the
@@ -135,8 +135,12 @@ export function buildFixture(task, { parent } = {}) {
   runner(root, "progress-update");
   commitAll(root, "Declare features");
 
+  // Fixture features have nothing open to clarify (feat-054): record none before activating.
+  // The record sits beside the fixture, not in a temp dir of its own that nothing removed (#137).
+  const noClarifications = path.join(base, "no-clarifications.json");
+  writeFileSync(noClarifications, "[]", "utf8");
   for (const feature of (task.setup?.features ?? []).filter((item) => item.state === "passing")) {
-    runner(root, "clarify", feature.id, "--record", NO_CLARIFICATIONS);
+    runner(root, "clarify", feature.id, "--record", noClarifications);
     runner(root, "activate", feature.id);
     commitAll(root, `Start ${feature.id}`);
     // The gate needs a settled review written outside the author's context (feat-066).
@@ -153,7 +157,7 @@ export function buildFixture(task, { parent } = {}) {
     commitAll(root, `Verify ${feature.id}`);
   }
   for (const feature of (task.setup?.features ?? []).filter((item) => item.state === "active")) {
-    runner(root, "clarify", feature.id, "--record", NO_CLARIFICATIONS);
+    runner(root, "clarify", feature.id, "--record", noClarifications);
     runner(root, "activate", feature.id);
     commitAll(root, `Start ${feature.id}`);
   }

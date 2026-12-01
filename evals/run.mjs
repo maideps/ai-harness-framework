@@ -96,6 +96,8 @@ export function isFatalAgentError(message) {
 
 // pass^k (every trial passed) is the consistency measure; pass@k (any trial passed) shows the
 // agent can do it at all. A grader "flips" when it passed in some trials and failed in others.
+// A trial where the agent never ran has no grades: it is left out of flips and the trial pass
+// rate, or one passing trial and one errored trial would report every grader as flipped (#137).
 export function summarize(trials) {
   const byTask = new Map();
   for (const trial of trials) {
@@ -106,7 +108,7 @@ export function summarize(trials) {
     const passes = runs.filter((run) => run.pass).length;
     const labels = [...new Set(runs.flatMap((run) => run.grades.map((grade) => grade.label)))];
     const flips = labels.filter((label) => {
-      const outcomes = new Set(runs.map((run) => run.grades.find((grade) => grade.label === label)?.pass));
+      const outcomes = new Set(runs.filter((run) => !run.agentError).map((run) => run.grades.find((grade) => grade.label === label)?.pass));
       return outcomes.size > 1;
     });
     const costs = runs.map((run) => run.agent?.costUsd).filter((cost) => typeof cost === "number");
@@ -125,9 +127,10 @@ export function summarize(trials) {
     };
   });
   const totalCost = tasks.map((task) => task.costUsd).filter((cost) => cost !== null);
+  const graded = trials.filter((trial) => !trial.agentError);
   return {
     trials: trials.length,
-    trialPassRate: trials.length ? trials.filter((trial) => trial.pass).length / trials.length : 0,
+    trialPassRate: graded.length ? graded.filter((trial) => trial.pass).length / graded.length : 0,
     tasksPassAll: tasks.filter((task) => task.passAll).length,
     tasks,
     costUsd: totalCost.length ? totalCost.reduce((a, b) => a + b, 0) : null,

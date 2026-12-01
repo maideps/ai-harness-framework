@@ -3,9 +3,10 @@
 // harness-sweep — periodic structural cleanup (feat-007).
 //
 //   1. Archive old traces: session records whose last activity is older than
-//      --older-than days move to .harness/traces/archive/.
-//   2. Prune orphans: leftover *.tmp files from interrupted atomic merges,
-//      and stale open session records (no session_end) past the threshold.
+//      --older-than days move to .harness/traces/archive/, open records (no
+//      session_end, dated by session_start) included.
+//   2. Prune orphans: leftover *.tmp files from interrupted atomic merges that
+//      are also older than the threshold, so a write in progress keeps its own.
 //   3. Report structural drift against the manifest (report-only — never
 //      mutates): runs the runner's manifest mode and prints its verdict.
 //
@@ -14,16 +15,17 @@
 //
 //   node scripts/harness-sweep.mjs [--older-than N]   (default 30 days)
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TRACES_DIR = ".harness/traces";
-const ARCHIVE_DIR = path.join(TRACES_DIR, "archive");
 
 export function sweep(tracesDir = TRACES_DIR, olderThanDays = 30) {
   const threshold = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+  // Under the traces folder it was given, not the current directory's (#131).
+  const archiveDir = path.join(tracesDir, "archive");
   const report = { archived: [], pruned: [] };
 
   if (!existsSync(tracesDir)) {
@@ -35,32 +37,29 @@ export function sweep(tracesDir = TRACES_DIR, olderThanDays = 30) {
   for (const entry of entries) {
     const full = path.join(tracesDir, entry.name);
 
-    // Orphaned temp files from interrupted atomic merges
+    // Orphaned temp files from interrupted atomic merges. A recent one may belong to a
+    // trace write still in progress (#131).
     if (entry.name.endsWith(".tmp")) {
-      rmSync(full, { force: true });
-      report.pruned.push(entry.name);
+      if (statSync(full).mtimeMs < threshold) {
+        rmSync(full, { force: true });
+        report.pruned.push(entry.name);
+      }
       continue;
     }
     if (!entry.name.endsWith(".json")) continue;
 
     let activity = 0;
-    let openRecord = false;
     try {
       const record = JSON.parse(readFileSync(full, "utf8"));
       const stamp = record.session_end ?? record.session_start;
       if (stamp) activity = new Date(stamp).getTime();
-      openRecord = Boolean(record.session_start) && !record.session_end;
     } catch {
       continue; // unreadable record — leave it for a human
     }
 
     if (activity > 0 && activity < threshold) {
-      mkdirSync(ARCHIVE_DIR, { recursive: true });
-      renameSync(full, path.join(ARCHIVE_DIR, entry.name));
-      report.archived.push(entry.name);
-    } else if (openRecord && activity > 0 && activity < threshold) {
-      mkdirSync(ARCHIVE_DIR, { recursive: true });
-      renameSync(full, path.join(ARCHIVE_DIR, entry.name));
+      mkdirSync(archiveDir, { recursive: true });
+      renameSync(full, path.join(archiveDir, entry.name));
       report.archived.push(entry.name);
     }
   }

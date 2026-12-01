@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HARNESS_ROOT } from "./create-harness.mjs";
+import { HARNESS_ROOT, optionalComponentFor } from "./create-harness.mjs";
 import { createBackup } from "./harness-backup.mjs";
 
 // Surfaces that ship as-is and must not be edited by adopters — the only
@@ -77,15 +77,16 @@ function fileAction(src, dest) {
 }
 
 // Every file a recursive copy of src into dest would write, as { rel, src, dest, action }.
-// Files the adopter keeps (`keep` templates that already exist) are left out (feat-032).
-function planCopy(src, dest, rel, { keepExisting = () => false } = {}, plan = []) {
+// Files the adopter keeps (`keep` templates that already exist) are left out (feat-032), and so
+// are files `skipMissing` names that the adopter does not have yet (#125).
+function planCopy(src, dest, rel, { keepExisting = () => false, skipMissing = () => false } = {}, plan = []) {
   for (const entry of readdirSync(src, { withFileTypes: true })) {
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
     const relPath = `${rel}/${entry.name}`;
     if (entry.isDirectory()) {
-      planCopy(srcPath, destPath, relPath, { keepExisting }, plan);
-    } else if (!(existsSync(destPath) && keepExisting(destPath))) {
+      planCopy(srcPath, destPath, relPath, { keepExisting, skipMissing }, plan);
+    } else if (existsSync(destPath) ? !keepExisting(destPath) : !skipMissing(relPath)) {
       plan.push({ rel: relPath, src: srcPath, dest: destPath, action: fileAction(srcPath, destPath) });
     }
   }
@@ -382,9 +383,21 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     const problem = existsSync(root) ? "has no .harness/manifest.json, so it never adopted the harness" : "does not exist";
     throw new Error(`${root} ${problem}. Adopt a project first with: node scripts/create-harness.mjs <dir>`);
   }
+  // The adopter's manifest before upgradeManifest refreshes it decides which instance files are
+  // new. One that does not parse used to skip the refresh silently while the upgrade reported
+  // success, so it is refused before anything is written (#129).
+  const adopterManifest = readJson(path.join(root, ".harness", "manifest.json"));
+  if (!adopterManifest) {
+    throw new Error(`${path.join(root, ".harness", "manifest.json")} is not valid JSON, so its productRoots and declared files cannot be kept. Fix it and rerun; nothing was written`);
+  }
   const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
   report.migrated = planLegacySelfTests(root);
+  // Run from an adopter that activated an optional component (its self-tests, the adoption
+  // matrix), scripts/ holds that component's files (scripts/verify-all). They reach only targets
+  // that already have them, as copyCore keeps them out of a new adopter (D-063, #125).
+  const ours = readJson(path.join(HARNESS_ROOT, ".harness", "manifest.json")) ?? {};
+  const inactiveOptional = (rel) => optionalComponentFor(ours, rel) !== null;
   const plan = [];
   for (const surface of [...MUST_NOT_EDIT_SURFACES, ...skills]) {
     const src = path.join(HARNESS_ROOT, surface);
@@ -392,7 +405,7 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     const rel = surface.replace(/\/$/, "");
     const dest = path.join(root, rel);
     if (surface.endsWith("/")) {
-      planCopy(src, dest, rel, {}, plan);
+      planCopy(src, dest, rel, { skipMissing: inactiveOptional }, plan);
     } else {
       plan.push({ rel, src, dest, action: fileAction(src, dest) });
     }
@@ -412,10 +425,8 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   // .harness/backups/, gitignored).
   const checkFull = planCheckFullMigration(root);
   const editsPackageJson = applyScripts && checkFull?.kind === "apply";
-  // The adopter's manifest before upgradeManifest refreshes it decides which instance files are
-  // new. The files the upgrade creates go into the backup as absent ones, so a restore removes
+  // The files the upgrade creates go into the backup as absent ones, so a restore removes
   // them (#111).
-  const adopterManifest = readJson(path.join(root, ".harness", "manifest.json"));
   const toCreate = createMissingInstanceFiles(root, adopterManifest, { dryRun: true });
   for (const folder of GITKEEP_FOLDERS) {
     if (ensureGitkeep(root, folder, { dryRun: true })) toCreate.push(`.harness/${folder}/.gitkeep`);
@@ -493,7 +504,7 @@ function main() {
   } else if (report.backup.skipped) {
     console.log(`  Backup: skipped (${report.backup.reason})`);
   } else {
-    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id}`);
+    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id} "${root}"`);
   }
   const { added, updated, unchanged } = report.files;
   console.log(

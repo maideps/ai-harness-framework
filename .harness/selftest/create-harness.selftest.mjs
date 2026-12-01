@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -20,7 +20,7 @@ function cleanup(root) {
 // same npm name, same publishConfig.access=public, same repository URL —
 // so a fresh instance was indistinguishable from the framework itself.
 
-test("adopt: a brand-new target gets an instance-specific, private package.json", () => {
+test("adopt: a brand-new target gets an instance-specific, private, unlicensed package.json without bin (#130)", () => {
   const root = fixture("fresh");
   try {
     adopt(root, { skipExisting: true });
@@ -34,8 +34,14 @@ test("adopt: a brand-new target gets an instance-specific, private package.json"
     assert.equal(pkg.version, "0.1.0");
     assert.equal(pkg.description, "TODO: describe your project");
     assert.equal(pkg.files, undefined);
+    // #130: the framework's license, bin commands and publish gate are not the adopter's.
+    assert.equal(pkg.license, "UNLICENSED");
+    assert.equal(pkg.bin, undefined);
+    assert.equal(pkg.scripts.prepublishOnly, undefined);
     // The reusable command surface must still come from the framework.
-    assert.deepEqual(pkg.scripts, frameworkPkg.scripts);
+    const frameworkScripts = { ...frameworkPkg.scripts };
+    delete frameworkScripts.prepublishOnly;
+    assert.deepEqual(pkg.scripts, frameworkScripts);
   } finally {
     cleanup(root);
   }
@@ -420,6 +426,68 @@ test("create-harness: a new project ignores .env and .env.*, not .env.example; a
     assert.equal(readFileSync(path.join(existing, ".gitignore"), "utf8"), "dist/\n", "create-harness never overwrites a .gitignore");
   } finally {
     cleanup(existing);
+  }
+});
+
+// #129: harness-docs parsed an existing package.json with a BOM after CORE and the templates were
+// copied, so adoption stopped halfway; a malformed one did the same.
+test("adopt: an existing package.json with a UTF-8 BOM is kept and adoption completes (#129)", () => {
+  const root = fixture("bom");
+  const pkg = `﻿${JSON.stringify({ name: "with-bom", scripts: { build: "echo hi" } }, null, 2)}\n`;
+  try {
+    writeFileSync(path.join(root, "package.json"), pkg, "utf8");
+    adopt(root, { skipExisting: true });
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg);
+    assert.match(readFileSync(path.join(root, "docs", "HARNESS.md"), "utf8"), /`npm run build`/);
+    assert.ok(existsSync(path.join(root, ".harness", "state")));
+    assert.ok(existsSync(path.join(root, "claude-progress.md")));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("adopt: a package.json that is not valid JSON is refused before anything is copied (#129)", () => {
+  const root = fixture("bad-package");
+  try {
+    writeFileSync(path.join(root, "package.json"), "{ \"name\": \"broken\",\n", "utf8");
+    assert.throws(() => adopt(root, { skipExisting: true }), /package\.json is not valid JSON .*nothing was copied/);
+    assert.deepEqual(readdirSync(root), ["package.json"]);
+  } finally {
+    cleanup(root);
+  }
+});
+
+const cli = (cwd, ...args) =>
+  spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "create-harness.mjs"), ...args], { cwd, encoding: "utf8" });
+
+// #128: every argument but --with was the target, so --help scaffolded into ./--help.
+test("create-harness CLI: --help and -h print usage; unknown options and a --with without a name fail, creating nothing (#128)", () => {
+  const cwd = fixture("cli-args");
+  try {
+    for (const flag of ["--help", "-h"]) {
+      const result = cli(cwd, flag);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /usage: node scripts\/create-harness\.mjs <target-dir>/);
+    }
+    for (const args of [["--bogus", "mydir"], ["mydir", "--with"], ["--with=", "mydir"], ["mydir", "--with", "--dry-run"]]) {
+      const result = cli(cwd, ...args);
+      assert.equal(result.status, 1, `${args.join(" ")}: ${result.stdout}`);
+      assert.deepEqual(readdirSync(cwd), [], args.join(" "));
+    }
+  } finally {
+    cleanup(cwd);
+  }
+});
+
+test("create-harness CLI: --with=<component> activates the component and keeps the target (#128)", () => {
+  const cwd = fixture("cli-with-equals");
+  try {
+    const result = cli(cwd, "--with=mcp", "mydir");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(cwd), ["mydir"]);
+    assert.ok(existsSync(path.join(cwd, "mydir", ".mcp.json")));
+  } finally {
+    cleanup(cwd);
   }
 });
 

@@ -6,8 +6,9 @@
 // instance surfaces are created. Never overwrites existing files — adoption is
 // idempotent by construction (the lidr-style never-overwrite rule).
 //
-//   node scripts/create-harness.mjs <target-dir>
+//   node scripts/create-harness.mjs <target-dir> [--with <component>]...
 //   npx create-harness <target-dir>          (after publish)
+//   node scripts/create-harness.mjs --help
 
 import {
   copyFileSync,
@@ -136,9 +137,14 @@ function instantiatePackageJson(root, { wasFreshlyCreated }) {
   pkg.version = "0.1.0";
   pkg.private = true;
   pkg.description = "TODO: describe your project";
+  // The framework's MIT license, its bin commands and its publish gate are the framework
+  // package's own; kept, an adopter that later drops "private" would publish them as its own (#130).
+  pkg.license = "UNLICENSED";
   delete pkg.files;
   delete pkg.publishConfig;
   delete pkg.repository;
+  delete pkg.bin;
+  if (pkg.scripts) delete pkg.scripts.prepublishOnly;
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
 }
 
@@ -235,9 +241,23 @@ function instantiateCiWorkflow(root, { wasFreshlyCreated }) {
   writeFileSync(file, workflow.replace(CI_SETUP_STEP, `${steps}\n${CI_SETUP_STEP}`), "utf8");
 }
 
+// A package.json the target already has is kept, and harness-docs reads it once CORE and the
+// templates are in place: a malformed one stopped adoption halfway, with no docs/HARNESS.md or
+// .harness/state (#129). It is checked before anything is copied. A leading BOM is fine.
+function assertReadablePackageJson(root) {
+  const pkgPath = path.join(root, "package.json");
+  if (!existsSync(pkgPath)) return;
+  try {
+    JSON.parse(readFileSync(pkgPath, "utf8").replace(/^﻿/, ""));
+  } catch (err) {
+    throw new Error(`${pkgPath} is not valid JSON (${err.message}). Fix it and rerun; nothing was copied.`);
+  }
+}
+
 // Full adoption: CORE + templates + runtime surfaces. `components` opts into optional
 // components (by name, e.g. "multi-repo"); omit it for a plain single-repo adopter.
 export function adopt(root, { skipExisting = false, components = [] } = {}) {
+  if (skipExisting) assertReadablePackageJson(root);
   mkdirSync(root, { recursive: true });
   const core = copyCore(root, { skipExisting });
   instantiatePackageJson(root, { wasFreshlyCreated: core.includes("package.json") });
@@ -249,23 +269,38 @@ export function adopt(root, { skipExisting = false, components = [] } = {}) {
   return { core, templates };
 }
 
+const USAGE = "usage: node scripts/create-harness.mjs <target-dir> [--with <component>|--with=<component>]...";
+
+// Only --with, --with=<name> and --help/-h are options; any other "-" argument is refused
+// rather than taken as the target directory (#128).
 function main() {
   const args = process.argv.slice(2);
   const components = [];
   const positional = [];
+  const fail = (message) => {
+    console.error(message);
+    console.error(USAGE);
+    process.exit(1);
+  };
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--with") {
-      i += 1;
-      if (args[i]) components.push(args[i]);
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(USAGE);
+      console.log(`  optional components: ${optionalComponentNames().join(", ") || "none"}`);
+      return;
+    }
+    if (arg === "--with" || arg.startsWith("--with=")) {
+      const name = arg === "--with" ? args[(i += 1)] : arg.slice("--with=".length);
+      if (!name || name.startsWith("-")) fail("--with needs a component name");
+      components.push(name);
+    } else if (arg.startsWith("-")) {
+      fail(`unknown option ${arg}`);
     } else {
-      positional.push(args[i]);
+      positional.push(arg);
     }
   }
   const target = positional[0];
-  if (!target) {
-    console.error("usage: node scripts/create-harness.mjs <target-dir> [--with <component>]...");
-    process.exit(1);
-  }
+  if (!target) fail("missing <target-dir>");
   const known = optionalComponentNames();
   for (const name of components) {
     if (!known.includes(name)) {
@@ -274,7 +309,13 @@ function main() {
     }
   }
   const root = path.resolve(target);
-  const result = adopt(root, { skipExisting: true, components });
+  let result;
+  try {
+    result = adopt(root, { skipExisting: true, components });
+  } catch (err) {
+    console.error(`create-harness: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`=== create-harness: ${root} ===`);
   console.log(`  CORE surfaces copied: ${result.core.length}`);
   console.log(`  Templates placed: ${result.templates.length}`);
@@ -286,9 +327,10 @@ function main() {
   console.log("  1. Review and customize the project docs, README, and feature list.");
   console.log("  2. Declare product directories in .harness/manifest.json productRoots.");
   console.log(
-    "  3. package.json was given a private, instance-specific name — review LICENSE too: " +
-      "it was copied as MIT (the framework's own license). If this project's content isn't " +
-      "MIT, replace LICENSE with your own before publishing anything."
+    "  3. A new package.json was given a private, instance-specific name and license " +
+      "\"UNLICENSED\" — set its license, and review LICENSE: it was copied as MIT (the " +
+      "framework's own license). If this project's content isn't MIT, replace LICENSE with " +
+      "your own before publishing anything."
   );
   console.log("  4. Run node scripts/framework-check.mjs progress-update after customizing feature declarations.");
   console.log("  5. Run ./init.sh, then npm run check.");

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderHarnessDocs } from "../../scripts/harness-docs.mjs";
+import { generateHarnessDocs, renderHarnessDocs } from "../../scripts/harness-docs.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNNER = path.join(ROOT, "scripts", "framework-check.mjs");
@@ -68,6 +68,20 @@ test("harness-docs CLI generates docs/HARNESS.md from the current surfaces", () 
       readFileSync(path.join(root, "docs", "HARNESS.md"), "utf8"),
       renderHarnessDocs("check:\n\t@echo check\n", { scripts: { check: "echo check", docs: "node docs.mjs" } }),
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// #129: npm accepts a package.json with a leading BOM (PowerShell 5.1 writes one); create-harness
+// generates docs/HARNESS.md from an adopter's existing one.
+test("generateHarnessDocs reads a package.json with a UTF-8 BOM", () => {
+  const root = fixture();
+  try {
+    write(root, "Makefile", "check:\n\t@echo ok\n");
+    write(root, "package.json", `﻿${JSON.stringify({ scripts: { check: "echo ok" } })}\n`);
+    generateHarnessDocs(root);
+    assert.match(readFileSync(path.join(root, "docs", "HARNESS.md"), "utf8"), /\| `make check` \| `npm run check` \|/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

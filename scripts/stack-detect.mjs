@@ -20,22 +20,28 @@ export const LAYERS = ["lint", "typecheck", "test", "build", "e2e", "dev"];
 // its layers would never resolve (D-010).
 export function detectRuntime(cwd = ".") {
   const at = (rel) => existsSync(path.join(cwd, rel));
-  if (at("pyproject.toml")) return "python";
+  if (at("pyproject.toml") || at("setup.py") || at("Pipfile")) return "python";
   // A requirements.txt alone is a weak signal: Node products often carry one for docs or
   // helper scripts. A package.json that declares dependencies is the product (#97); the
   // harness's own package.json declares none, so a Python adopter still resolves to python.
   if (at("requirements.txt") && !(at("package.json") && hasNodeDependencies(cwd))) return "python";
   if (at("go.mod")) return "go";
   if (at("Cargo.toml")) return "rust";
-  if (at("pom.xml") || at("build.gradle") || at("build.gradle.kts")) return "jvm";
+  if (at("pom.xml") || hasGradleBuild(cwd)) return "jvm";
   try {
-    const dotnet = readdirSync(cwd).filter((name) => name.endsWith(".csproj") || name.endsWith(".sln"));
+    const dotnet = readdirSync(cwd).filter((name) => /\.(csproj|fsproj|vbproj|sln|slnx)$/.test(name));
     if (dotnet.length > 0) return "dotnet";
   } catch {
     // unreadable directory — treat as unknown
   }
   if (at("package.json")) return "node";
   return "none";
+}
+
+// A multi-project Gradle build may keep only settings.gradle(.kts) at the root.
+function hasGradleBuild(cwd = ".") {
+  return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+    .some((file) => existsSync(path.join(cwd, file)));
 }
 
 export function detectPackageManager(cwd = ".") {
@@ -237,7 +243,7 @@ export function resolveLayer(runtime, layer, cwd = ".") {
       }
     }
     case "go": {
-      const available = toolAvailable("go version");
+      const available = toolAvailable("go version", cwd);
       const missing = { cmd: "", skip: "go toolchain is not installed" };
       switch (layer) {
         case "lint": return available ? { cmd: "go vet ./...", skip: "" } : missing;
@@ -249,7 +255,7 @@ export function resolveLayer(runtime, layer, cwd = ".") {
       }
     }
     case "rust": {
-      const available = toolAvailable("cargo --version");
+      const available = toolAvailable("cargo --version", cwd);
       const missing = { cmd: "", skip: "rust toolchain is not installed" };
       switch (layer) {
         case "lint": return { cmd: "", skip: "no rust lint step configured" };
@@ -262,16 +268,16 @@ export function resolveLayer(runtime, layer, cwd = ".") {
     }
     case "jvm": {
       const maven = existsSync(path.join(cwd, "pom.xml"));
-      const gradle = existsSync(path.join(cwd, "build.gradle")) || existsSync(path.join(cwd, "build.gradle.kts"));
+      const gradle = hasGradleBuild(cwd);
       if (layer === "test") {
-        if (maven) return toolAvailable("mvn --version") ? { cmd: "mvn test", skip: "" } : { cmd: "", skip: "maven is not installed" };
+        if (maven) return toolAvailable("mvn --version", cwd) ? { cmd: "mvn test", skip: "" } : { cmd: "", skip: "maven is not installed" };
         if (gradle) return existsSync(path.join(cwd, GRADLE_WRAPPER)) ? { cmd: GRADLE_TEST, skip: "" } : { cmd: "", skip: `gradle wrapper (${GRADLE_WRAPPER}) is not present` };
         return { cmd: "", skip: "no jvm build tool detected" };
       }
       return { cmd: "", skip: `no ${layer} step configured` };
     }
     case "dotnet":
-      if (layer === "test") return toolAvailable("dotnet --version") ? { cmd: "dotnet test", skip: "" } : { cmd: "", skip: "dotnet is not installed" };
+      if (layer === "test") return toolAvailable("dotnet --version", cwd) ? { cmd: "dotnet test", skip: "" } : { cmd: "", skip: "dotnet is not installed" };
       return { cmd: "", skip: `no ${layer} step configured` };
     default:
       return { cmd: "", skip: "no runtime detected" };
@@ -317,14 +323,14 @@ export function resolveQualityPreset(runtime, gate, cwd = ".") {
       };
     }
     case "go":
-      if (!toolAvailable("go version")) return none("go toolchain is not installed");
+      if (!toolAvailable("go version", cwd)) return none("go toolchain is not installed");
       return {
         cmd: `go test -coverprofile=${report}.out ./... && go tool cover -func=${report}.out`,
         metric: { pattern: "total:\\s+\\(statements\\)\\s+([\\d.]+)%" },
         skip: "",
       };
     case "rust":
-      if (!toolAvailable("cargo llvm-cov --version")) return none("cargo-llvm-cov is not installed");
+      if (!toolAvailable("cargo llvm-cov --version", cwd)) return none("cargo-llvm-cov is not installed");
       return {
         cmd: `cargo llvm-cov --json --summary-only --output-path ${report}.json`,
         metric: { file: `${report}.json`, path: "data.0.totals.lines.percent" },
@@ -343,8 +349,9 @@ function resolveDev(runtime, cwd = ".") {
     }
     return { cmd: "", skip: "no dev script in package.json" };
   }
-  if (existsSync("docker-compose.yml") || existsSync("docker-compose.yaml")) {
-    return { cmd: "docker-compose up", skip: "" };
+  // compose.yaml is Compose's canonical name; docker-compose (v1) is no longer shipped.
+  if (["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"].some((file) => existsSync(path.join(cwd, file)))) {
+    return { cmd: "docker compose up", skip: "" };
   }
   return { cmd: "", skip: "no dev server configuration found" };
 }
@@ -409,16 +416,20 @@ export function getVerifyChain(cwd = ".") {
   const runtime = detectRuntime(cwd);
   switch (runtime) {
     case "node": {
-      const scripts = readNodeScripts();
-      const pm = detectPackageManager();
+      const scripts = readNodeScripts(cwd);
+      const pm = detectPackageManager(cwd);
       const chain = [];
       const add = (name) => {
         if (typeof scripts[name] === "string" && scripts[name].trim()) {
           chain.push({ cmd: `${pm} run ${name}`, allowedExitCodes: [0] });
         }
       };
-      if (scripts.check) add("check");
-      else if (scripts.typecheck) add("typecheck");
+      // `check` already runs lint, test and build; running them again doubled init.sh (#133).
+      if (scripts.check) {
+        add("check");
+        return chain;
+      }
+      if (scripts.typecheck) add("typecheck");
       else if (scripts["type-check"]) add("type-check");
       add("lint");
       add("test");
@@ -436,7 +447,7 @@ export function getVerifyChain(cwd = ".") {
           },
         ];
       }
-      const py = pythonInterpreter(); // e.g. "python3", "python", or "py -3"
+      const py = pythonInterpreter(cwd); // e.g. "python3", "python", or "py -3"
       if (!py) return [];
       const [interpreter, ...flags] = py.split(/\s+/).filter(Boolean);
       // argv steps run without a shell so the regex pipes survive Windows cmd.
