@@ -474,7 +474,9 @@ function runShippedSelfTests() {
   let root = "";
   try {
     root = buildAdopter("selftest", "node");
-    const result = spawnRunner(root, ["selftest", "--full"]);
+    // The full suite takes about 166 s in an adopter (D-072), too close to spawnRunner's 180 s
+    // default for a cell: under load it timed out inside verify-feature. Give it its own limit.
+    const result = spawnRunner(root, ["selftest", "--full"], 600000);
     const ok = result.exit === 0 && result.output.includes("PASS: Runner unit tests pass");
     if (!ok) {
       console.log(result.output
