@@ -2,43 +2,48 @@
 
 ## Current Objective
 
-- Goal: Configurable autonomy policy and npm run pr (feat-065).
-- Current status: feat-064 merged (PR #89); feat-065 passing and opened with npm run pr (auto-merge); no planned feature left.
-- Branch / commit: `feat/feat-065-autonomy`
+- Goal: An independent review in a fresh context is part of the gate (feat-066).
+- Current status: feat-066 passing with bound evidence on 2fd9e06, reviewed by a fresh subagent (9 findings: 7 fixed, 2 accepted); opened with npm run pr (auto-merge). feat-067..071 remain planned.
+- Branch / commit: `feat/feat-066-review`
 
 ## Completed This Session
 
-- [x] master requires `check (18)`, `check (24)`, `windows` (maintainer-approved branch protection).
-- [x] `.harness/autonomy.json` policy, linted; safe default shipped to adopters.
-- [x] `npm run pr` pushes, opens or reuses the PR and enables auto-merge when merge is auto.
+- [x] `npm run review -- <id>` prints the reviewer's brief and names `.harness/reviews/<id>.md`.
+- [x] verify-feature refuses a missing, malformed or unsettled review; `--skip-review` is for a person and shows in the brief.
+- [x] lint validates review files; evidence-check requires a reviewed feature's review committed and settled.
+- [x] Review skill rewritten; AGENTS.md, feature-cycle, USAGE, ARCHITECTURE, README, D-075.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=feat-065` (runner, create-harness) | PASS | 5 tests, bare remote and stub gh |
-| Full verification | `npm run check` | PASS | |
-| Feature gate | `npm run verify-feature -- feat-065` | PASS | Bound evidence on 19f663d; 301 self-tests |
+| Feature tests | `node --test --test-name-pattern=feat-066 .harness/selftest/framework-check.selftest.mjs` | PASS | 11 tests |
+| Harness suite | `node --test .harness/selftest/*.selftest.mjs`, `node --test evals/graders.test.mjs` | PASS | 311 and 32 |
+| Full verification | `npm run check` | PASS | before each commit |
+| Feature gate | `npm run verify-feature -- feat-066` | PASS | Bound evidence on 2fd9e06 |
 
 ## Files Changed
 
-- `scripts/framework-check.mjs`, `templates/autonomy.json`, `.harness/autonomy.json`, `.harness/manifest.json`, `.harness/selftest/`
-- `package.json`, `Makefile`, `skills/feature-cycle/`, `AGENTS.md`, `DECISIONS.md`, `README.md`, `docs/`, `templates/docs/USAGE.md`
+- `scripts/framework-check.mjs`, `scripts/create-harness.mjs`, `scripts/harness-upgrade.mjs`, `scripts/adoption-matrix.mjs`, `.harness/manifest.json`, `.harness/reviews/`, `.harness/selftest/`
+- `evals/lib/fixture.mjs`, `evals/graders.test.mjs`
+- `package.json`, `Makefile`, `skills/review/`, `skills/feature-cycle/`, `AGENTS.md`, `DECISIONS.md`, `README.md`, `docs/`, `templates/docs/USAGE.md`
 
 ## Decisions Made
 
-- D-074: configurable autonomy policy; merging is delegated to GitHub auto-merge and the required checks.
+- D-075: an independent review in a fresh context is part of the gate; the requirement is about context, not a particular tool.
 
 ## Blockers / Risks
 
-- merge auto needs required checks and auto-merge allowed on the host; otherwise it only opens the PR.
+- The gate makes a review happen, not makes it good; it cannot tell which context wrote the file.
+- Real-agent eval tasks are not updated for the review step; no trial was run (spend).
+- `npm run pr` takes its title from the latest session note even when the branch added none.
 
 ## Next Session Startup
 
 1. Read `AGENTS.md`, then run `./init.sh` and read the session brief it prints.
 2. Read the latest note under `progress/`.
-3. Before activating any feature, run `npm run clarify -- <id>` and record the answers.
+3. Before activating any feature, run `npm run clarify -- <id>` and record the answers; before its gate, `npm run review -- <id>` for a fresh-context review.
 
 ## Recommended Next Step
 
-- Let PR merge itself. No planned feature remains; new scope needs the maintainer. A first real Codex eval run (spends tokens) is the standing candidate.
+- Let the PR merge itself, then feat-067.
