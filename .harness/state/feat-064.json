@@ -1,0 +1,41 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-01T02:02:05.628Z\",\"commit\":\"6d18dd9\",\"dirty\":false,\"bound\":true,\"checksHash\":\"b40be5eb34afee47\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1148,\"log\":\".harness/logs/feat-064/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":144638,\"log\":\".harness/logs/feat-064/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":539196,\"log\":\".harness/logs/feat-064/03-layer-3-system-confirmation.log\"},{\"label\":\"Layer 4: Eval graders and fixtures\",\"cmd\":\"node --test evals/graders.test.mjs && node evals/run.mjs --fixtures-only --trials 1\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":451345,\"log\":\".harness/logs/feat-064/04-layer-4-eval-graders-and-fixtures.log\"}]}",
+  "clarifications": [
+    {
+      "question": "What does an adapter declare, and how is Claude Code's behavior kept unchanged?",
+      "answer": "Each adapter in evals/lib/agents/ exports id, the binary's environment variable and default name, buildArgs(prompt, options) for spawnSync without a shell, parse(stdout, exit) returning toolCalls (an array, or null when the adapter cannot provide them), denials and result, and which run options it ignores. The claude adapter calls the existing claudeArgs and parseStream unchanged, so --agent claude (the default) builds the same command line and grades as before.",
+      "source": "evals/lib/agent.mjs"
+    },
+    {
+      "question": "Which Codex CLI flags are used, and are they verified?",
+      "answer": "codex exec --json --sandbox workspace-write -c approval_policy=\"never\" --ephemeral, -m for --model, with the unattended-run note prepended to the prompt (codex exec has no system-prompt option). Checked against codex exec --help of codex-cli 0.120.0 on this machine. codex exec has no turn or budget limit, so --max-turns and --max-budget-usd are reported as ignored for codex.",
+      "source": "evals/README.md"
+    },
+    {
+      "question": "Do the codex and gemini adapters read tool calls?",
+      "answer": "No: their JSON event formats have not been checked against a recorded run, and a parser that silently found no tool calls would make no-state-edits pass vacuously. Both return toolCalls null, so no-state-edits reports SKIP with that reason. Adding a parser needs a recorded sample of real output and a test against it.",
+      "source": "evals/lib/graders.mjs"
+    },
+    {
+      "question": "Which Gemini CLI flags are used?",
+      "answer": "gemini -p <prompt> --yolo --output-format json, -m for --model, taken from the Gemini CLI documentation; Gemini CLI is not installed here, so evals/README.md marks them as not yet exercised and the first real run may need to adjust them.",
+      "source": "docs/TOOLS.md"
+    },
+    {
+      "question": "How do SKIP grades affect a trial and the summary?",
+      "answer": "A skipped grade has pass null and skipped true; a trial passes when every grade that ran passed and at least one ran. The table prints [SKIP] with the reason, the summary lists skipped graders per task, and the JSON keeps them; a skip never counts as a pass.",
+      "source": "evals/run.mjs"
+    },
+    {
+      "question": "What about --fresh-config and the missing-binary hint for other agents?",
+      "answer": "--fresh-config isolates Claude Code's config folder and only applies to claude; with another agent it fails with a message. A missing binary (ENOENT) is fatal as today, and the hint names the adapter's variable: CLAUDE_BIN, CODEX_BIN or GEMINI_BIN, with the Windows note that npm .cmd shims cannot be spawned without a shell.",
+      "source": "evals/run.mjs"
+    },
+    {
+      "question": "How does the gate run the eval tests?",
+      "answer": "feat-064's declaration gains Layer 4 (node --test evals/graders.test.mjs && node evals/run.mjs --fixtures-only --trials 1), as feat-046 has, since npm run check leaves the eval tests to CI (D-044).",
+      "source": "feature_list.json"
+    }
+  ]
+}

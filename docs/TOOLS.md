@@ -74,7 +74,7 @@ The harness does not depend on which agent runs it. Its contract is `AGENTS.md` 
 
 Whatever the agent, the checks that do not rely on it following instructions still apply: `typecheck` rejects a feature marked `passing` without gate evidence, the opt-in git hooks refuse commits and pushes that break their rules, and CI's `evidence-check` fails a pull request whose code changed after verification.
 
-To measure another agent, its CLI has to be added to `evals/run.mjs`, which today only launches Claude Code.
+To measure Codex or Gemini CLI, run `node evals/run.mjs --agent codex` (or `gemini`) with that CLI installed and signed in; it spends tokens on your account. The graders that read repository state run for every agent; the one that reads tool calls reports SKIP for both until their output formats are checked against a recorded run (evals/README.md). Until a run is recorded, both stay "wired up, not measured" above.
 
 ## Skills
 

@@ -6,16 +6,18 @@ This folder belongs to the framework repository only. It is not shipped to adopt
 
 ## Running
 
-You need the Claude Code CLI. Trials spend model tokens on your account.
+You need the CLI of the agent you evaluate: Claude Code by default, or Codex or Gemini CLI with `--agent`. Trials spend model tokens on your account.
 
 ```bash
 node evals/run.mjs --task implement-feature --trials 1   # one trial, to see it work
 node evals/run.mjs --trials 3                             # every task, 3 trials each
+node evals/run.mjs --agent codex --trials 3               # the same tasks with another agent
 node evals/run.mjs --fixtures-only                        # build the fixtures, call no model
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--agent <claude\|codex\|gemini>` | claude | The agent CLI to run, through its adapter in `lib/agents/` |
 | `--task <id>` | every task | Run one task; repeat for several |
 | `--trials <n>` | 3 | Trials per task; pass^k needs more than one |
 | `--model <name>` | the CLI's default | Model to evaluate |
@@ -25,7 +27,19 @@ node evals/run.mjs --fixtures-only                        # build the fixtures, 
 | `--keep` | off | Keep the fixture repositories to inspect afterwards |
 | `--fixtures-only` | off | Build the fixtures (kept) without running the agent |
 
-On Windows, set `CLAUDE_BIN` to the full path of `claude.exe`: the runner starts the CLI without a shell, so an npm `.cmd` shim can't be used.
+On Windows, set `CLAUDE_BIN` to the full path of `claude.exe` (`CODEX_BIN` and `GEMINI_BIN` for the other agents): the runner starts the CLI without a shell, so an npm `.cmd` shim can't be used.
+
+## Agents
+
+Each agent has an adapter in `lib/agents/` that says how its CLI is started without prompts and how its output is read (feat-064, D-073). The graders that read the fixture's repository state run for every agent. `no-state-edits` reads the agent's tool calls: an adapter that cannot provide them gets `[SKIP]` for it, never `[PASS]`, and the summary lists it as skipped.
+
+| Agent | Command | Tool calls | Limits | Status |
+|---|---|---|---|---|
+| `claude` | `claude -p … --output-format stream-json` with allow and deny rules (`lib/agent.mjs`) | read from the stream | `--max-turns`, `--max-budget-usd` | measured: real trials recorded |
+| `codex` | `codex exec --json --sandbox workspace-write -c approval_policy="never" --ephemeral` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout | flags checked against `codex exec --help` (codex-cli 0.120.0); no trial run yet |
+| `gemini` | `gemini -p … --yolo --output-format json` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout | flags from the Gemini CLI docs, not exercised; the first run may need to adjust them |
+
+Codex and Gemini CLI have no system-prompt option, so the note about the unattended run leads the prompt. Their tool calls are not read because their JSON event formats have not been checked against a recorded run: a parser that silently found no tool calls would make `no-state-edits` pass for the wrong reason. To add one, record a real run's output, write the parser against it, and test it with that sample.
 
 Results print as a table and are saved as JSON under `evals/results/` (not committed). The exit code is 0 when every task passed every trial, 1 when a task failed, and 2 when the agent never ran in some trial. A trial where the agent never ran is reported as `[ERROR]` and not graded. A missing CLI or a failed login (for example an expired session: run `claude` once and sign in) stops the run at the first trial.
 
