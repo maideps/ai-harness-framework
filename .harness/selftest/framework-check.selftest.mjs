@@ -885,6 +885,31 @@ test("check-arch forbid: still searches when git's file list exceeds 1 MiB (#94)
   }
 });
 
+// #97: pytest exits 5 when it collects no tests; run-layer reported that as PASS, so a
+// layer that verified nothing counted as verified. A stub uv exits 5 for the run (ending in
+// -q) and 0 for the availability probes (ending in --version).
+test("run-layer: a python test layer whose pytest collects no tests reports SKIP, not PASS (#97)", () => {
+  const root = fixture();
+  const bin = fixture();
+  try {
+    write(root, "pyproject.toml", "[project]\nname = \"x\"\n");
+    write(root, "uv.lock", "");
+    if (process.platform === "win32") {
+      writeFileSync(path.join(bin, "uv.cmd"), "@echo off\r\nset last=\r\nfor %%a in (%*) do set last=%%~a\r\nif \"%last%\"==\"-q\" exit /b 5\r\nexit /b 0\r\n");
+    } else {
+      writeFileSync(path.join(bin, "uv"), "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\n[ \"$last\" = \"-q\" ] && exit 5\nexit 0\n", { mode: 0o755 });
+    }
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const result = run(root, "run-layer", ["test"], { [pathKey]: `${bin}${path.delimiter}${process.env[pathKey] ?? ""}` });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /\[SKIP\] Layer 2: Runtime Tests: pytest collected no tests \(uv run python -m pytest -q\)/);
+    assert.doesNotMatch(result.stdout, /\[PASS\]/);
+  } finally {
+    cleanup(root);
+    cleanup(bin);
+  }
+});
+
 test("check-arch forbid: an invalid pattern or missing paths fail naming the rule; outside git it SKIPs (feat-041)", () => {
   const cases = [
     [forbidRule({ pattern: "(unclosed" }), /rule arch-ban: invalid pattern/],

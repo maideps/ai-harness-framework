@@ -62,6 +62,22 @@ test("detectRuntime: each manifest marker resolves to its stack", () => {
   rmSync(empty, { recursive: true, force: true });
 });
 
+// #97: a Node product's requirements.txt (docs, helper scripts) must not turn it into a
+// Python project whose layers never run the product's own scripts. The harness's own
+// package.json declares no dependencies, so a Python adopter still resolves to python.
+test("detectRuntime: requirements.txt next to a package.json with dependencies is node (#97)", () => {
+  const nodeProduct = fixture({
+    "package.json": JSON.stringify({ dependencies: { express: "^4.0.0" }, scripts: { test: "node --test" } }),
+    "requirements.txt": "mkdocs\n",
+  });
+  assert.equal(detectRuntime(nodeProduct), "node");
+  rmSync(nodeProduct, { recursive: true, force: true });
+
+  const pythonAdopter = fixture({ "package.json": JSON.stringify({ scripts: { test: "node x" } }), "requirements.txt": "flask\n" });
+  assert.equal(detectRuntime(pythonAdopter), "python");
+  rmSync(pythonAdopter, { recursive: true, force: true });
+});
+
 test("detectPackageManager: lockfiles win, npm is the default", () => {
   const npmRoot = fixture({ "package.json": "{}" });
   assert.equal(detectPackageManager(npmRoot), "npm");
@@ -105,7 +121,7 @@ test("uv projects install with uv sync and init.sh verifies inside the project e
   });
   assert.equal(getInstallCommand(locked), "uv sync --locked");
   assert.deepEqual(getVerifyChain(locked), [
-    { cmd: "uv", args: ["run", "pytest", "-q"], allowedExitCodes: [0, 5] },
+    { cmd: "uv", args: ["run", "pytest", "-q"], allowedExitCodes: [0], skipExitCodes: { 5: "pytest collected no tests" } },
     {
       cmd: "uv",
       args: ["run", "python", "-m", "compileall", "-q", "-x", PY_COMPILE_EXCLUDE, "."],
@@ -119,8 +135,28 @@ test("uv projects install with uv sync and init.sh verifies inside the project e
   rmSync(configured, { recursive: true, force: true });
 
   const standard = fixture({ "pyproject.toml": "[project]\nname = \"x\"\n" });
-  assert.equal(getInstallCommand(standard), 'pip install -e ".[dev]"');
+  assert.equal(getInstallCommand(standard), "pip install -e .");
   rmSync(standard, { recursive: true, force: true });
+});
+
+// #98: pip refuses ".[dev]" for a project with no setup.py or [project] table, and Poetry dev
+// groups are not a [dev] extra, so each layout gets the install command that works for it.
+test("getInstallCommand: python install matches the project layout (#98)", () => {
+  const cases = [
+    [{ "pyproject.toml": "[project]\nname = \"x\"\n\n[project.optional-dependencies]\ndev = [\"pytest\"]\n" }, 'pip install -e ".[dev]"'],
+    [{ "pyproject.toml": "[project]\nname = \"x\"\noptional-dependencies = { dev = [\"pytest\"] }\n" }, 'pip install -e ".[dev]"'],
+    [{ "pyproject.toml": "[project]\nname = \"x\"\n\n[project.optional-dependencies]\ndocs = [\"mkdocs\"]\n" }, "pip install -e ."],
+    [{ "requirements.txt": "flask\n" }, "pip install -r requirements.txt"],
+    [{ "requirements.txt": "flask\n", "requirements-dev.txt": "pytest\n" }, "pip install -r requirements.txt -r requirements-dev.txt"],
+    [{ "requirements.txt": "flask\n", "setup.py": "" }, "pip install -e ."],
+    [{ "pyproject.toml": "[tool.ruff]\nline-length = 100\n", "requirements.txt": "flask\n" }, "pip install -r requirements.txt"],
+    [{ "pyproject.toml": "[tool.poetry]\nname = \"x\"\n", "poetry.lock": "" }, "poetry install"],
+  ];
+  for (const [files, expected] of cases) {
+    const root = fixture(files);
+    assert.equal(getInstallCommand(root), expected, Object.keys(files).join(", "));
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("PY_COMPILE_EXCLUDE matches both path separators", () => {

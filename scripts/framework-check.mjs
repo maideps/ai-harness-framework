@@ -1798,10 +1798,10 @@ function runLayer(layer) {
     execSync(cmd, { stdio: "inherit", shell: true, env });
     console.log(`  [PASS] ${banner} complete (${cmd})`);
   } catch (err) {
-    // pytest exits 5 when no tests were collected — not a failure.
-    const allowed = stack === "python" && layer === "test" ? [0, 5] : [0];
-    if (allowed.includes(err.status ?? 1)) {
-      console.log(`  [PASS] ${banner} complete (${cmd})`);
+    // pytest exits 5 when no tests were collected — not a failure, but nothing was verified
+    // either, so it reports SKIP, never PASS (#97).
+    if (stack === "python" && layer === "test" && err.status === 5) {
+      console.log(`  [SKIP] ${banner}: pytest collected no tests (${cmd})`);
     } else {
       console.log(`  [FAIL] ${banner} failed (exit ${err.status ?? 1})`);
       process.exit(1);
@@ -3740,23 +3740,26 @@ function runProjectChain() {
     const display = step.args ? `${step.cmd} ${step.args.join(" ")}` : step.cmd;
     console.log(`--- Running: ${display} ---`);
     const allowed = step.allowedExitCodes ?? [0];
+    let code = 0;
     if (Array.isArray(step.args)) {
       // Run without a shell so argument characters (|, quotes, $) are never
       // reinterpreted — cmd.exe treats single quotes as literal and `|` as a
       // pipe, which broke python's compileall regex on Windows.
       const result = spawnSync(step.cmd, step.args, { stdio: "inherit" });
-      const code = result.error ? 1 : (result.status ?? 1);
-      if (!allowed.includes(code)) {
-        process.exit(1);
-      }
+      code = result.error ? 1 : (result.status ?? 1);
     } else {
       try {
         execSync(step.cmd, { stdio: "inherit", shell: true });
       } catch (err) {
-        if (!allowed.includes(err.status ?? 1)) {
-          process.exit(1);
-        }
+        code = err.status ?? 1;
       }
+    }
+    // An exit code the step marks as "nothing to verify" (pytest's 5: no tests collected)
+    // is reported as SKIP rather than passing silently (#97).
+    if (step.skipExitCodes?.[code]) {
+      console.log(`[SKIP] ${step.skipExitCodes[code]} — not verified`);
+    } else if (!allowed.includes(code)) {
+      process.exit(1);
     }
   }
 }
