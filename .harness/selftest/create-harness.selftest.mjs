@@ -423,6 +423,34 @@ test("create-harness: a new project ignores .env and .env.*, not .env.example; a
   }
 });
 
+// #129: harness-docs parsed an existing package.json with a BOM after CORE and the templates were
+// copied, so adoption stopped halfway; a malformed one did the same.
+test("adopt: an existing package.json with a UTF-8 BOM is kept and adoption completes (#129)", () => {
+  const root = fixture("bom");
+  const pkg = `﻿${JSON.stringify({ name: "with-bom", scripts: { build: "echo hi" } }, null, 2)}\n`;
+  try {
+    writeFileSync(path.join(root, "package.json"), pkg, "utf8");
+    adopt(root, { skipExisting: true });
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg);
+    assert.match(readFileSync(path.join(root, "docs", "HARNESS.md"), "utf8"), /`npm run build`/);
+    assert.ok(existsSync(path.join(root, ".harness", "state")));
+    assert.ok(existsSync(path.join(root, "claude-progress.md")));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("adopt: a package.json that is not valid JSON is refused before anything is copied (#129)", () => {
+  const root = fixture("bad-package");
+  try {
+    writeFileSync(path.join(root, "package.json"), "{ \"name\": \"broken\",\n", "utf8");
+    assert.throws(() => adopt(root, { skipExisting: true }), /package\.json is not valid JSON .*nothing was copied/);
+    assert.deepEqual(readdirSync(root), ["package.json"]);
+  } finally {
+    cleanup(root);
+  }
+});
+
 const cli = (cwd, ...args) =>
   spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "create-harness.mjs"), ...args], { cwd, encoding: "utf8" });
 

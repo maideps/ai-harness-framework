@@ -236,9 +236,23 @@ function instantiateCiWorkflow(root, { wasFreshlyCreated }) {
   writeFileSync(file, workflow.replace(CI_SETUP_STEP, `${steps}\n${CI_SETUP_STEP}`), "utf8");
 }
 
+// A package.json the target already has is kept, and harness-docs reads it once CORE and the
+// templates are in place: a malformed one stopped adoption halfway, with no docs/HARNESS.md or
+// .harness/state (#129). It is checked before anything is copied. A leading BOM is fine.
+function assertReadablePackageJson(root) {
+  const pkgPath = path.join(root, "package.json");
+  if (!existsSync(pkgPath)) return;
+  try {
+    JSON.parse(readFileSync(pkgPath, "utf8").replace(/^﻿/, ""));
+  } catch (err) {
+    throw new Error(`${pkgPath} is not valid JSON (${err.message}). Fix it and rerun; nothing was copied.`);
+  }
+}
+
 // Full adoption: CORE + templates + runtime surfaces. `components` opts into optional
 // components (by name, e.g. "multi-repo"); omit it for a plain single-repo adopter.
 export function adopt(root, { skipExisting = false, components = [] } = {}) {
+  if (skipExisting) assertReadablePackageJson(root);
   mkdirSync(root, { recursive: true });
   const core = copyCore(root, { skipExisting });
   instantiatePackageJson(root, { wasFreshlyCreated: core.includes("package.json") });
@@ -290,7 +304,13 @@ function main() {
     }
   }
   const root = path.resolve(target);
-  const result = adopt(root, { skipExisting: true, components });
+  let result;
+  try {
+    result = adopt(root, { skipExisting: true, components });
+  } catch (err) {
+    console.error(`create-harness: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`=== create-harness: ${root} ===`);
   console.log(`  CORE surfaces copied: ${result.core.length}`);
   console.log(`  Templates placed: ${result.templates.length}`);

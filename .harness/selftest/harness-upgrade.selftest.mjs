@@ -296,6 +296,20 @@ test("harness-upgrade: refuses a directory that does not exist or never adopted 
   }
 });
 
+// #129: an unreadable adopter manifest skipped the classification refresh silently and the upgrade
+// still reported success.
+test("harness-upgrade: refuses an adopter whose manifest is not valid JSON, and writes nothing (#129)", () => {
+  const root = tempDir();
+  write(root, ".harness/manifest.json", "{ \"harness\": \"old\",\n");
+  try {
+    const before = snapshotTree(root);
+    assert.throws(() => upgrade(root), /manifest\.json is not valid JSON/);
+    assert.deepEqual(snapshotTree(root), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // feat-031 (D-042): older harnesses wrote .claude/settings.json as {}. That placeholder was
 // never customised, so an upgrade replaces it; anything else is the adopter's.
 test("harness-upgrade: replaces an untouched {} .claude/settings.json and reports it", () => {

@@ -383,6 +383,13 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     const problem = existsSync(root) ? "has no .harness/manifest.json, so it never adopted the harness" : "does not exist";
     throw new Error(`${root} ${problem}. Adopt a project first with: node scripts/create-harness.mjs <dir>`);
   }
+  // The adopter's manifest before upgradeManifest refreshes it decides which instance files are
+  // new. One that does not parse used to skip the refresh silently while the upgrade reported
+  // success, so it is refused before anything is written (#129).
+  const adopterManifest = readJson(path.join(root, ".harness", "manifest.json"));
+  if (!adopterManifest) {
+    throw new Error(`${path.join(root, ".harness", "manifest.json")} is not valid JSON, so its productRoots and declared files cannot be kept. Fix it and rerun; nothing was written`);
+  }
   const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
   report.migrated = planLegacySelfTests(root);
@@ -418,10 +425,8 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   // .harness/backups/, gitignored).
   const checkFull = planCheckFullMigration(root);
   const editsPackageJson = applyScripts && checkFull?.kind === "apply";
-  // The adopter's manifest before upgradeManifest refreshes it decides which instance files are
-  // new. The files the upgrade creates go into the backup as absent ones, so a restore removes
+  // The files the upgrade creates go into the backup as absent ones, so a restore removes
   // them (#111).
-  const adopterManifest = readJson(path.join(root, ".harness", "manifest.json"));
   const toCreate = createMissingInstanceFiles(root, adopterManifest, { dryRun: true });
   for (const folder of GITKEEP_FOLDERS) {
     if (ensureGitkeep(root, folder, { dryRun: true })) toCreate.push(`.harness/${folder}/.gitkeep`);
