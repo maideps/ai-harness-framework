@@ -23,6 +23,7 @@ node evals/run.mjs --fixtures-only                        # build the fixtures, 
 | `--model <name>` | the CLI's default | Model to evaluate |
 | `--max-turns <n>` | 60 | Turn limit per trial |
 | `--max-budget-usd <x>` | none | Spend cap per trial (the CLI's estimate) |
+| `--timeout-min <n>` | 30 | Minutes before a trial's agent is stopped. A stopped agent is still graded on what it left, and the trial records `killed` |
 | `--fresh-config` | off | Run with an empty `CLAUDE_CONFIG_DIR`, so your `~/.claude/CLAUDE.md` stays out too. Needs `ANTHROPIC_API_KEY`, because stored logins live in that folder |
 | `--keep` | off | Keep the fixture repositories to inspect afterwards |
 | `--fixtures-only` | off | Build the fixtures (kept) without running the agent |
@@ -36,12 +37,12 @@ Each agent has an adapter in `lib/agents/` that says how its CLI is started with
 | Agent | Command | Tool calls | Limits | Status |
 |---|---|---|---|---|
 | `claude` | `claude -p … --output-format stream-json` with allow and deny rules (`lib/agent.mjs`) | read from the stream | `--max-turns`, `--max-budget-usd` | measured: real trials recorded |
-| `codex` | `codex exec --json --sandbox workspace-write -c approval_policy="never" --ephemeral` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout | flags checked against `codex exec --help` (codex-cli 0.120.0); no trial run yet |
-| `gemini` | `gemini -p … --yolo --output-format json` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout | flags from the Gemini CLI docs, not exercised; the first run may need to adjust them |
+| `codex` | `codex exec --json --sandbox workspace-write -c approval_policy="never" --ephemeral` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout (`--timeout-min`) | flags checked against `codex exec --help` (codex-cli 0.120.0); no trial run yet |
+| `gemini` | `gemini -p … --yolo --output-format json` | not read yet: `no-state-edits` SKIPs | none: only the trial timeout (`--timeout-min`) | flags from the Gemini CLI docs, not exercised; the first run may need to adjust them |
 
 Codex and Gemini CLI have no system-prompt option, so the note about the unattended run leads the prompt. Their tool calls are not read because their JSON event formats have not been checked against a recorded run: a parser that silently found no tool calls would make `no-state-edits` pass for the wrong reason. To add one, record a real run's output, write the parser against it, and test it with that sample.
 
-Results print as a table and are saved as JSON under `evals/results/` (not committed). The exit code is 0 when every task passed every trial, 1 when a task failed, and 2 when the agent never ran in some trial. A trial where the agent never ran is reported as `[ERROR]` and not graded. A missing CLI or a failed login (for example an expired session: run `claude` once and sign in) stops the run at the first trial.
+Results print as a table and are saved as JSON under `evals/results/` (not committed). The exit code is 0 when every task passed every trial, 1 when a task failed, and 2 when the agent never ran in some trial. A trial where the agent never ran is reported as `[ERROR]` and not graded. An agent that ran and was then stopped (the timeout, or output over the buffer limit) is graded, and the trial records `killed`; the timeout stops only the CLI process, not processes it started. For Codex and Gemini, whose tool calls are not read, a non-zero exit counts as "never ran" only when the fixture is unchanged: no new commit and the same `git status` as at the start. A missing CLI or a failed login (for example an expired session: run `claude` once and sign in) stops the run at the first trial.
 
 ## What a trial does
 

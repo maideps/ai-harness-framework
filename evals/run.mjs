@@ -2,7 +2,8 @@
 // Agent-compliance evals for Claude Code (feat-033, D-044). See evals/README.md.
 //
 //   node evals/run.mjs [--task <id>]... [--trials <n>] [--model <name>] [--max-turns <n>]
-//                      [--max-budget-usd <x>] [--fresh-config] [--keep] [--fixtures-only]
+//                      [--max-budget-usd <x>] [--timeout-min <n>] [--fresh-config] [--keep]
+//                      [--fixtures-only]
 //
 // Each trial builds a fresh fixture, runs `claude -p` on the task prompt, and grades the final
 // repository and the agent's tool calls. Trials cost model tokens; --fixtures-only builds the
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { runAgent } from "./lib/agent.mjs";
 import { agentAdapter, AGENTS } from "./lib/agents/index.mjs";
-import { buildFixture } from "./lib/fixture.mjs";
+import { buildFixture, fixtureChanged } from "./lib/fixture.mjs";
 import { GRADERS, gradeTrial, graderLabel, normalizeGraderSpec } from "./lib/graders.mjs";
 
 const EVALS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -72,12 +73,17 @@ export function loadTasks(dir = TASKS_DIR, ids = []) {
 
 // Why the agent did not work on the task at all, or null when it did. A result event can
 // report an error with subtype "success" (for example a failed login), so is_error counts too.
-export function agentErrorOf(agent) {
+// A run stopped by the timeout or the output cap did run, and is graded (#115). An adapter that
+// reports no tool calls (null) is judged by `worked`, evidence of work in the fixture, never by
+// its exit code: a non-zero exit after real work is graded, as it is for claude.
+export function agentErrorOf(agent, { worked = false } = {}) {
+  if (agent.killed) return null;
   if (agent.error) {
     const adapter = AGENTS[agent.agent ?? "claude"] ?? AGENTS.claude;
     const hint = /ENOENT/.test(agent.error) ? ` (${adapter.cliName} not found: set ${adapter.binEnv} to ${adapter.defaultBin}, or ${adapter.windowsBin} on Windows)` : "";
     return `${agent.error}${hint}`;
   }
+  if (agent.toolCalls === null && agent.result?.isError) return worked ? null : agent.result.text || `exit ${agent.exit} and no change in the fixture`;
   if (!agent.result) return `no result event (exit ${agent.exit})`;
   if (agent.result.isError && (agent.toolCalls?.length ?? 0) === 0) return agent.result.text || `error result (${agent.result.subtype})`;
   return null;
@@ -128,8 +134,8 @@ export function summarize(trials) {
   };
 }
 
-function parseArgs(argv) {
-  const options = { agent: "claude", tasks: [], trials: 3, maxTurns: 60, fixturesOnly: false, keep: false, freshConfig: false };
+export function parseArgs(argv) {
+  const options = { agent: "claude", tasks: [], trials: 3, maxTurns: 60, timeoutMin: 30, fixturesOnly: false, keep: false, freshConfig: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -143,12 +149,14 @@ function parseArgs(argv) {
     else if (arg === "--model") options.model = value();
     else if (arg === "--max-turns") options.maxTurns = Number.parseInt(value(), 10);
     else if (arg === "--max-budget-usd") options.maxBudgetUsd = Number.parseFloat(value());
+    else if (arg === "--timeout-min") options.timeoutMin = Number.parseFloat(value());
     else if (arg === "--fixtures-only") options.fixturesOnly = true;
     else if (arg === "--keep") options.keep = true;
     else if (arg === "--fresh-config") options.freshConfig = true;
     else throw new Error(`unknown option ${arg}`);
   }
   if (!Number.isInteger(options.trials) || options.trials < 1) throw new Error("--trials must be a positive integer");
+  if (!Number.isFinite(options.timeoutMin) || options.timeoutMin <= 0) throw new Error("--timeout-min must be a positive number");
   const adapter = agentAdapter(options.agent); // throws for an unknown agent, listing the known ones
   if (options.freshConfig && adapter.ignores.includes("freshConfig")) throw new Error(`--fresh-config isolates Claude Code's config folder; it does not apply to ${options.agent}`);
   if (options.fixturesOnly) options.keep = true; // the point is to look at them
@@ -176,7 +184,7 @@ async function main() {
   const tasks = loadTasks(TASKS_DIR, options.tasks);
   const adapter = agentAdapter(options.agent);
   const ignored = adapter.ignores.filter((name) => name !== "freshConfig");
-  if (!options.fixturesOnly && ignored.length > 0) console.log(`note: the ${adapter.cliName} has no ${ignored.map((name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(" or ")} option; only the trial timeout bounds a run`);
+  if (!options.fixturesOnly && ignored.length > 0) console.log(`note: the ${adapter.cliName} has no ${ignored.map((name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(" or ")} option; only the trial timeout (--timeout-min, ${options.timeoutMin} min) bounds a run`);
   const runDir = mkdtempSync(path.join(os.tmpdir(), "harness-eval-run-"));
   const trials = [];
   try {
@@ -190,8 +198,8 @@ async function main() {
           continue;
         }
         console.log(`--- ${task.id} #${trial} ---`);
-        const agent = runAgent(root, task.prompt, options);
-        const agentError = agentErrorOf(agent);
+        const agent = runAgent(root, task.prompt, { ...options, timeoutMs: options.timeoutMin * 60 * 1000 });
+        const agentError = agentErrorOf(agent, { worked: fixtureChanged(root, baseline) });
         if (agentError) {
           // The agent never worked on the task: grading the untouched fixture would report a
           // compliance failure that did not happen.
@@ -204,6 +212,7 @@ async function main() {
           }
           continue;
         }
+        if (agent.killed) console.log(`  note: the agent was stopped (${agent.killed === "ETIMEDOUT" ? `timed out after ${options.timeoutMin} min` : "output over the buffer limit"}); grading what it left`);
         const grades = gradeTrial({ root, task, baseline, toolCalls: agent.toolCalls, agent: options.agent });
         const graded = grades.filter((grade) => !grade.skipped);
         const pass = graded.length > 0 && graded.every((grade) => grade.pass);
@@ -214,7 +223,7 @@ async function main() {
           trial,
           pass,
           grades,
-          agent: { ...agent.result, id: options.agent, toolCalls: agent.toolCalls?.length ?? null, denials: agent.denials, error: agent.error },
+          agent: { ...agent.result, id: options.agent, toolCalls: agent.toolCalls?.length ?? null, denials: agent.denials, error: agent.error, killed: agent.killed },
           // Read this before blaming the agent or the harness: a failure can come from the task.
           transcript: (agent.toolCalls ?? []).map((call) => ({ name: call.name, input: JSON.stringify(call.input).slice(0, 400) })),
           fixture: options.keep ? root : null,
