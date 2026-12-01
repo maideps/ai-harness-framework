@@ -146,9 +146,10 @@ function createMissingInstanceFiles(root, { dryRun = false } = {}) {
 // of its own (it only gains files once `npm run vcr` runs). Git does not track empty
 // directories, so an adopter who committed before this fixed earlier has a trails/ directory
 // that exists locally but vanishes on a fresh clone, failing check-arch there. Backfill it
-// exactly once, the same way create-harness does for a brand-new adopter.
-function ensureTrailsGitkeep(root, { dryRun = false } = {}) {
-  const dir = path.join(root, ".harness", "trails");
+// exactly once, the same way create-harness does for a brand-new adopter. .harness/reviews/
+// (feat-066) is the same kind of folder and gets the same backfill.
+function ensureGitkeep(root, folder, { dryRun = false } = {}) {
+  const dir = path.join(root, ".harness", folder);
   const gitkeep = path.join(dir, ".gitkeep");
   if (existsSync(gitkeep)) return false;
   const hasOtherFiles = existsSync(dir) && readdirSync(dir).length > 0;
@@ -414,7 +415,9 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   }
   if (upgradeManifest(root, { dryRun })) report.overwritten.push(".harness/manifest.json classification (tests/ added to productRoots)");
   report.created = createMissingInstanceFiles(root, { dryRun });
-  if (ensureTrailsGitkeep(root, { dryRun })) report.created.push(".harness/trails/.gitkeep");
+  for (const folder of ["trails", "reviews"]) {
+    if (ensureGitkeep(root, folder, { dryRun })) report.created.push(`.harness/${folder}/.gitkeep`);
+  }
   report.preserved.push(
     `Makefile, package.json, init.sh, .harness/manifest.json project productRoots, .harness/arch-rules.json, project skills in skills/, docs/, README.md, the customisable templates (${keptTemplates.join(", ")}), all INSTANCE state`,
   );

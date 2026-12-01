@@ -272,12 +272,14 @@ test("harness-upgrade: never touches a customised .claude/settings.json", () => 
   }
 });
 
-test("harness-upgrade: backfills .harness/trails/.gitkeep so a fresh clone keeps the directory (#26)", () => {
+test("harness-upgrade: backfills .harness/trails/.gitkeep and .harness/reviews/.gitkeep so a fresh clone keeps the directories (#26, feat-066)", () => {
   const root = adopter();
   try {
     const report = upgrade(root);
-    assert.ok(report.created.includes(".harness/trails/.gitkeep"), JSON.stringify(report.created));
-    assert.equal(readFileSync(path.join(root, ".harness/trails/.gitkeep"), "utf8"), "");
+    for (const folder of ["trails", "reviews"]) {
+      assert.ok(report.created.includes(`.harness/${folder}/.gitkeep`), JSON.stringify(report.created));
+      assert.equal(readFileSync(path.join(root, `.harness/${folder}/.gitkeep`), "utf8"), "");
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

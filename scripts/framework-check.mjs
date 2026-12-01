@@ -362,6 +362,8 @@ function sessionBrief() {
     if (blocked.length) lines.push(`Blocked: ${blocked.map((feature) => feature.id).join(", ")}`);
     const stale = features.filter(hasStaleEvidence);
     if (stale.length) lines.push(`Stale evidence (layers changed after passing — re-run verify-feature): ${stale.map((feature) => feature.id).join(", ")}`);
+    const unreviewed = features.filter((feature) => stateOf(feature) === "passing" && parseEvidence(feature)?.review === "skipped");
+    if (unreviewed.length) lines.push(`review: skipped (passed with verify-feature --skip-review, no fresh-context review): ${unreviewed.map((feature) => feature.id).join(", ")}`);
   }
 
   let latestDate = "";
@@ -2320,11 +2322,13 @@ function hooksUninstall() {
 // Files the harness itself writes during a feature cycle (activate, verify-feature,
 // session traces, progress notes). They may be uncommitted when verify-feature runs:
 // they record the verification, they are not what is being verified (feat-030, D-041).
+// A review file (feat-066) records a review of the code, so it is bookkeeping too.
 const BOOKKEEPING_PATHS = [
   ".harness/state/",
   ".harness/logs/",
   ".harness/traces/",
   ".harness/trails/",
+  ".harness/reviews/",
   "progress/",
   "PROGRESS.md",
   "progress.md",
@@ -2562,6 +2566,180 @@ function evidenceCheck(args) {
   pass(`Evidence matches the merged code for ${newlyPassing.map((feature) => feature.id).join(", ")}`);
 }
 
+// ---- An independent review in a fresh context (feat-066, D-075) -----------------------
+// The agent that wrote a change used to review it too, so its blind spots went through the gate.
+// A context that did not write the change (a fresh session, a subagent, a person) reads the
+// brief npm run review prints and writes .harness/reviews/<id>.md; lint checks the file's shape
+// and verify-feature refuses a feature without one, or with a finding still open.
+
+const REVIEW_DIR = ".harness/reviews";
+const REVIEWER_KINDS = ["fresh session", "subagent", "person"];
+const REVIEW_FORMAT = [
+  "Reviewer: <fresh session|subagent|person>",
+  "",
+  "## Findings",
+  "",
+  "- [open] <file:line — what is wrong and why>",
+  "(or the single line: none)",
+];
+
+function reviewPath(featureId) {
+  return `${REVIEW_DIR}/${featureId}.md`;
+}
+
+// A review file's reviewer, its findings ({ status, commit, reason, text, line }) and the shape
+// problems that make it invalid. Findings are the list items of its "## Findings" section, each
+// marked [fixed <commit>], [accepted: <reason>] or [open]; a section with no items says none.
+function parseReview(text) {
+  const lines = normalizeEol(text).split("\n");
+  const problems = [];
+  const reviewerLine = lines.find((line) => /^Reviewer:/i.test(line));
+  const reviewerValue = reviewerLine ? reviewerLine.slice("Reviewer:".length).trim().toLowerCase() : "";
+  const reviewer = REVIEWER_KINDS.find((kind) => reviewerValue === kind || new RegExp(`^${kind}\\b`).test(reviewerValue)) ?? null;
+  if (!reviewerLine) problems.push(`no "Reviewer: <${REVIEWER_KINDS.join("|")}>" line`);
+  else if (!reviewer) problems.push(`reviewer "${reviewerLine.slice("Reviewer:".length).trim()}" is not one of: ${REVIEWER_KINDS.join(", ")}`);
+
+  const start = lines.findIndex((line) => /^##\s+Findings\s*$/i.test(line));
+  const findings = [];
+  if (start === -1) {
+    problems.push('no "## Findings" section');
+    return { reviewer, findings, problems };
+  }
+  let end = lines.findIndex((line, index) => index > start && /^#{1,2}\s/.test(line));
+  if (end === -1) end = lines.length;
+  let saysNone = false;
+  for (let index = start + 1; index < end; index += 1) {
+    const line = lines[index];
+    if (/^(?:[-*]\s+)?none\.?$/i.test(line.trim())) {
+      saysNone = true;
+      continue;
+    }
+    if (!/^[-*]\s+/.test(line)) continue; // blank lines, prose and indented continuation lines
+    const match = line.match(/^[-*]\s+\[(fixed|accepted|open)(?::?\s*([^\]]*))?\]\s*(.*)$/i);
+    if (!match) {
+      problems.push(`line ${index + 1}: a finding starts with [fixed <commit>], [accepted: <reason>] or [open]`);
+      continue;
+    }
+    const status = match[1].toLowerCase();
+    const argument = (match[2] ?? "").trim();
+    const finding = { status, text: match[3].trim(), line: index + 1 };
+    if (status === "fixed") {
+      if (!/^[0-9a-f]{7,40}$/i.test(argument)) problems.push(`line ${index + 1}: [fixed] needs the commit that fixed it, as [fixed <commit>]`);
+      finding.commit = argument;
+    } else if (status === "accepted") {
+      if (!argument) problems.push(`line ${index + 1}: [accepted] needs the reason, as [accepted: <reason>]`);
+      finding.reason = argument;
+    }
+    findings.push(finding);
+  }
+  if (findings.length === 0 && !saysNone) problems.push('"## Findings" lists no finding: list them, or write the single line none');
+  return { reviewer, findings, problems };
+}
+
+// Lint: every review file has the shape verify-feature reads, and names a declared feature.
+function ensureReviewFiles() {
+  if (!existsSync(REVIEW_DIR)) return;
+  const declared = new Set((loadFeatures().features ?? []).map((feature) => feature.id));
+  const files = readdirSync(REVIEW_DIR).filter((name) => name.endsWith(".md")).sort();
+  const problems = [];
+  for (const name of files) {
+    const file = `${REVIEW_DIR}/${name}`;
+    if (!declared.has(name.slice(0, -3))) problems.push(`${file}: ${name.slice(0, -3)} is not a feature declared in feature_list.json`);
+    for (const problem of parseReview(readText(file)).problems) problems.push(`${file}: ${problem}`);
+  }
+  if (problems.length > 0) fail(`review files are malformed:\n       ${problems.join("\n       ")}`);
+  if (files.length > 0) pass(`Review files are well-formed (${files.length})`);
+}
+
+// Why the gate refuses a feature's review, as lines to print, or null when it may pass.
+function reviewGateProblem(featureId) {
+  const file = reviewPath(featureId);
+  if (!existsSync(file)) return [`${file} is missing — ${featureId} has not been reviewed by a context that did not write it`];
+  const review = parseReview(readText(file));
+  if (review.problems.length > 0) return [`${file} is not a valid review:`, ...review.problems.map((problem) => `  ${problem}`)];
+  const inGit = isGitRepo();
+  const unresolved = review.findings.filter((finding) => {
+    if (finding.status === "open") return true;
+    return finding.status === "fixed" && inGit && gitCapture(["rev-parse", "--verify", "--quiet", `${finding.commit}^{commit}`]) === null;
+  });
+  if (unresolved.length === 0) return null;
+  return [
+    `${file} has ${unresolved.length} open finding(s) — mark each [fixed <commit>] or [accepted: <reason>]:`,
+    ...unresolved.map((finding) => `  line ${finding.line}: ${finding.text}${finding.status === "fixed" ? ` (fixed in ${finding.commit}, which is not a commit in this repository)` : ""}`),
+  ];
+}
+
+function sectionOf(markdown, heading) {
+  const lines = normalizeEol(markdown).split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start === -1) return null;
+  const end = lines.findIndex((line, index) => index > start && /^##\s/.test(line));
+  return lines.slice(start + 1, end === -1 ? lines.length : end).join("\n").trim();
+}
+
+// npm run review -- <id>: everything a reviewer who did not write the change needs, and nothing
+// from the author's conversation.
+function reviewBrief(featureId) {
+  if (!featureId || featureId.startsWith("--")) fail("usage: node scripts/framework-check.mjs review <feature-id>");
+  const { features } = loadFeaturesWithState();
+  const feature = features.find((item) => item.id === featureId);
+  if (!feature) fail(`feature ${featureId} not found in feature_list.json`);
+  const file = reviewPath(featureId);
+  const out = [
+    `=== Review brief: ${feature.id} — ${feature.name ?? ""} (${getFeatureState(feature) ?? "planned"}) ===`,
+    "You review a change you did not write. Work from this brief and the repository only: the",
+    "author's conversation is not part of the review. Assume the change is wrong until the evidence",
+    "says otherwise.",
+    "",
+    "## Declared behavior",
+    feature.behavior ?? "",
+    "",
+    "## Verification",
+    feature.verification ?? "",
+    "",
+    "## Clarifications",
+  ];
+  const recorded = feature.clarifications;
+  if (Array.isArray(recorded)) {
+    for (const entry of recorded) out.push(`- Q: ${entry.question}`, `  A: ${entry.answer} (source: ${entry.source})`);
+  } else if (recorded === "skipped") {
+    out.push("skipped — activated with --skip-clarify; its questions were never answered");
+  } else {
+    out.push(recorded === "none" ? "none — nothing was open" : "nothing recorded");
+  }
+  out.push("", "## Checklist (skills/review/SKILL.md)");
+  const skillFile = "skills/review/SKILL.md";
+  const checklist = existsSync(skillFile) ? sectionOf(readText(skillFile), "Quick Reference") : null;
+  out.push(checklist ?? `${skillFile} ${existsSync(skillFile) ? "has no Quick Reference section" : "is missing"}`);
+  out.push(
+    "",
+    "## Write the review",
+    `Write it to ${file}:`,
+    "",
+    ...REVIEW_FORMAT.map((line) => (line ? `    ${line}` : "")),
+    "",
+    "Mark every finding [open]. The author fixes or accepts each one and marks it [fixed <commit>] or",
+    `[accepted: <reason>]; verify-feature refuses ${featureId} while ${file} is missing or a finding is open.`,
+    "",
+  );
+  const found = isGitRepo() ? findDefaultBase() : null;
+  if (!found) {
+    out.push("## Diff", isGitRepo() ? "No default-branch base found (origin/HEAD, origin/master, origin/main, master, main): no diff to show." : "Not a git repository: no diff to show.");
+  } else {
+    const uncommitted = uncommittedCodePaths() ?? [];
+    if (uncommitted.length > 0) {
+      out.push(`NOTE: ${uncommitted.length} uncommitted change(s) are not in the diff below; the author commits them before the review:`);
+      for (const changed of uncommitted) out.push(`  ${changed}`);
+      out.push("");
+    }
+    const diff = spawnSync("git", ["diff", "--relative", `${found.base}..HEAD`], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (diff.error || (diff.status ?? 1) !== 0) fail(`review: git diff failed: ${(diff.stderr ?? diff.error?.message ?? "").trim()}`);
+    out.push(`## Diff (git diff ${found.base.slice(0, 7)}..HEAD — the merge-base with ${found.ref})`);
+    out.push((diff.stdout ?? "").trimEnd() || "(no committed changes since the merge-base)");
+  }
+  console.log(out.join(EOL));
+}
+
 // ---- Checks scoped to what the change touched (feat-056, D-066) -----------------------
 // `npm run check` is this runner mode; the full chain lives in the check-full script. A change
 // that touches only documentation runs lint (which validates the README, AGENTS.md rules,
@@ -2647,9 +2825,9 @@ function ensureCiRunsEvidenceCheck() {
   pass("CI workflows run evidence-check on pull requests");
 }
 
-function verifyFeature(featureId, { allowDirty = false } = {}) {
+function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {}) {
   if (!featureId) {
-    fail("usage: node scripts/framework-check.mjs verify-feature <feature-id> [--allow-dirty]");
+    fail("usage: node scripts/framework-check.mjs verify-feature <feature-id> [--allow-dirty] [--skip-review]");
   }
 
   console.log(`=== Verifying feature: ${featureId} ===`);
@@ -2682,6 +2860,20 @@ function verifyFeature(featureId, { allowDirty = false } = {}) {
   if (stale.length > 0) {
     console.log(`[FAIL] Feature ${featureId} depends on features whose verification layers changed after they passed: ${stale.join(", ")}`);
     console.log(`Re-verify them first: ${stale.map((id) => `verify-feature ${id}`).join(", ")}`);
+    console.log("");
+    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
+    process.exit(1);
+  }
+
+  // A context that did not write the change reviewed it (feat-066, D-075).
+  const reviewProblem = skipReview ? null : reviewGateProblem(featureId);
+  if (reviewProblem) {
+    console.log(`[FAIL] ${reviewProblem[0]}`);
+    for (const line of reviewProblem.slice(1)) console.log(`       ${line}`);
+    console.log("");
+    console.log(`Get a review from a context that did not write the change: run npm run review -- ${featureId} and give`);
+    console.log(`its output to a fresh session, a subagent or a person, who writes ${reviewPath(featureId)}.`);
+    console.log(`A person may pass the gate without one: verify-feature ${featureId} --skip-review (recorded as review: skipped).`);
     console.log("");
     console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
     process.exit(1);
@@ -2839,7 +3031,9 @@ function verifyFeature(featureId, { allowDirty = false } = {}) {
     bound,
     checksHash: featureChecksHash(feature),
     layers: layerResults,
+    review: skipReview ? "skipped" : { file: reviewPath(featureId), reviewer: parseReview(readText(reviewPath(featureId))).reviewer },
   });
+  if (skipReview) console.log("Note: no fresh-context review — evidence records review: skipped (--skip-review), and the session brief shows it");
   recordFeaturePass(featureId, evidence);
   console.log(`Evidence recorded in ${featureStatePath(featureId)}`);
   // The trail the end-of-session steps ask for, written by the gate itself: across five
@@ -3781,7 +3975,8 @@ function printHelp() {
   console.log("  e2e            Layer 3b: end-to-end tests");
   console.log("  quality        Opt-in metric gates from .harness/quality.json (coverage, mutation, …)");
   console.log("  check-arch     Architecture constraint enforcement");
-  console.log("  verify-feature F=<id>  Run all verification layers for a feature (commit its code first)");
+  console.log("  verify-feature F=<id> [SKIP_REVIEW=1]  Run all verification layers for a feature (commit its code first; needs .harness/reviews/<id>.md)");
+  console.log("  review F=<id>          Print the brief a reviewer who did not write the change needs, and where the review goes");
   console.log("  clarify F=<id> [RECORD=<file>]  Print a feature's clarify checklist and flags, or record the answers");
   console.log("  activate F=<id>        Activate a feature when dependencies allow and its clarifications are recorded");
   console.log("  check [FULL=1]   Run check-full, or only lint when the change touches only documentation (other layers SKIP)");
@@ -3845,6 +4040,7 @@ switch (mode) {
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
     ensureAutonomyPolicy();
+    ensureReviewFiles();
     pass("Harness files, JSON manifests, and framework docs are present");
     break;
   }
@@ -3996,11 +4192,19 @@ switch (mode) {
     break;
   }
   case "verify-feature": {
-    const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--allow-dirty");
+    const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--allow-dirty" && arg !== "--skip-review");
     if (unknown.length > 0) {
-      fail(`unknown verify-feature option ${unknown[0]} (expected --allow-dirty)`);
+      fail(`unknown verify-feature option ${unknown[0]} (expected --allow-dirty or --skip-review)`);
     }
-    verifyFeature(args.find((arg) => !arg.startsWith("--")), { allowDirty: args.includes("--allow-dirty") });
+    verifyFeature(args.find((arg) => !arg.startsWith("--")), { allowDirty: args.includes("--allow-dirty"), skipReview: args.includes("--skip-review") });
+    break;
+  }
+  case "review": {
+    reviewBrief(args[0]);
+    break;
+  }
+  case "lint:reviews": {
+    ensureReviewFiles();
     break;
   }
   case "session-trace": {

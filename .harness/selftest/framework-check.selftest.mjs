@@ -1538,6 +1538,15 @@ test("typecheck: fails on a shard with an invalid state value", () => {
 
 // ---- verify-feature writes only the shard (feat-011, D-017) --------------
 
+// Since feat-066 the gate needs a settled review written outside the author's context. These
+// tests are about the rest of the gate, so their feature is reviewed: a settled review is written
+// (as an uncommitted bookkeeping file) unless the test wrote its own.
+function verifyReviewed(root, args) {
+  const review = path.join(root, ".harness", "reviews", `${args[0]}.md`);
+  if (!existsSync(review)) write(root, `.harness/reviews/${args[0]}.md`, "Reviewer: subagent\n\n## Findings\n\nnone\n");
+  return run(root, "verify-feature", args);
+}
+
 test("verify-feature: records passing evidence in the shard, never rewrites feature_list.json", () => {
   const root = fixture();
   write(root, "feature_list.json", `${JSON.stringify(
@@ -1566,7 +1575,7 @@ test("verify-feature: records passing evidence in the shard, never rewrites feat
   spawnSync("git", ["commit", "-qm", "fixture"], { cwd: root });
   const declarationsBefore = readFileSync(path.join(root, "feature_list.json"), "utf8");
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     assert.equal(readFileSync(path.join(root, "feature_list.json"), "utf8"), declarationsBefore, "feature_list.json must be byte-identical after verify-feature");
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
@@ -1595,7 +1604,7 @@ test("verify-feature: records passing evidence in the shard, never rewrites feat
     assert.match(cleanEvidence.checksHash, /^[0-9a-f]{16}$/);
 
     write(root, "dirty-marker.txt", "dirty\n");
-    const dirtyResult = run(root, "verify-feature", ["feat-001", "--allow-dirty"]);
+    const dirtyResult = verifyReviewed(root, ["feat-001", "--allow-dirty"]);
     assert.equal(dirtyResult.exit, 0, dirtyResult.output);
     const dirtyShard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     const dirtyEvidence = JSON.parse(dirtyShard.evidence);
@@ -1636,7 +1645,7 @@ test("verify-feature: uncommitted code refuses before any layer runs (feat-030)"
   ]);
   try {
     write(root, "src/app.js", "console.log('uncommitted');\n");
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, /1 uncommitted change\(s\) outside harness bookkeeping/);
     assert.match(result.output, /src\/app\.js/);
@@ -1652,7 +1661,7 @@ test("verify-feature: a modified tracked file refuses too, not only untracked on
   const root = gitFeatureFixture([evidenceFeature({ state: "active" })]);
   try {
     write(root, "feature_list.json", `${readFileSync(path.join(root, "feature_list.json"), "utf8")}\n`);
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, /feature_list\.json/);
   } finally {
@@ -1669,7 +1678,7 @@ test("verify-feature: uncommitted harness bookkeeping does not block, and the ev
     write(root, "PROGRESS.md", "# Progress\n");
     write(root, "session-handoff.md", "notes\n");
     write(root, ".harness/traces/session-start-1.json", "{}\n");
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     const { state, evidence } = readEvidence(root);
     assert.equal(state, "passing");
@@ -1686,7 +1695,7 @@ test("verify-feature: a layer that leaves a new file behind fails instead of rec
     evidenceFeature({ state: "active", layers: [{ label: "Writes", cmd: `${NODE} -e "require('fs').writeFileSync('coverage.out','x')"`, repair: "r" }] }),
   ]);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, /verification layers left 1 uncommitted change/);
     assert.match(result.output, /coverage\.out/);
@@ -1700,7 +1709,7 @@ test("verify-feature: outside a git repository the evidence is recorded unbound 
   const root = fixture();
   writeDeclarations(root, [evidenceFeature()]);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /NOTE: not a git repository/);
     const { evidence } = readEvidence(root);
@@ -1715,7 +1724,7 @@ test("verify-feature: an unknown option fails instead of being taken as the feat
   const root = fixture();
   writeDeclarations(root, [evidenceFeature()]);
   try {
-    const result = run(root, "verify-feature", ["feat-001", "--alow-dirty"]);
+    const result = verifyReviewed(root, ["feat-001", "--alow-dirty"]);
     assert.equal(result.exit, 1);
     assert.match(result.stderr, /unknown verify-feature option --alow-dirty/);
   } finally {
@@ -1728,7 +1737,7 @@ test("typecheck: warns when a passing feature's label, cmd or required changed a
   const layer = { label: "L", cmd: `${NODE} -e "process.exit(0)"`, repair: "r" };
   writeDeclarations(root, [evidenceFeature({ layers: [layer] })]);
   try {
-    assert.equal(run(root, "verify-feature", ["feat-001"]).exit, 0);
+    assert.equal(verifyReviewed(root, ["feat-001"]).exit, 0);
     const fresh = run(root, "typecheck");
     assert.equal(fresh.exit, 0, fresh.output);
     assert.doesNotMatch(fresh.output, /\[WARN\]/);
@@ -1754,7 +1763,7 @@ test("verify-feature: a bound pass records a verify-feature trail; an unbound pa
   const unbound = fixture();
   writeDeclarations(unbound, [evidenceFeature()]);
   try {
-    assert.equal(run(root, "verify-feature", ["feat-001"]).exit, 0);
+    assert.equal(verifyReviewed(root, ["feat-001"]).exit, 0);
     const trails = readdirSync(path.join(root, ".harness", "trails")).filter((name) => /-verify-feature-feat-001\.json$/.test(name));
     assert.equal(trails.length, 1, "one trail named after the feature");
     const trail = JSON.parse(readFileSync(path.join(root, ".harness", "trails", trails[0]), "utf8"));
@@ -1764,7 +1773,7 @@ test("verify-feature: a bound pass records a verify-feature trail; an unbound pa
     assert.equal(trail.commit, evidence.commit);
     assert.equal(trail.checksHash, evidence.checksHash);
 
-    assert.equal(run(unbound, "verify-feature", ["feat-001"]).exit, 0);
+    assert.equal(verifyReviewed(unbound, ["feat-001"]).exit, 0);
     assert.equal(existsSync(path.join(unbound, ".harness", "trails")), false, "no trail for evidence that names no commit");
   } finally {
     cleanup(root);
@@ -2104,7 +2113,7 @@ function captureFixture({ writes = ["shots/a.png", "shots/sub/b.png"], captures 
 test("verify-feature: collects the captures a layer wrote this run, copies and hashes them, ignores leftovers (feat-044)", () => {
   const root = captureFixture();
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /Captures \(2\) — open each one and compare it to the feature's declared behavior/);
     const { state, evidence } = readEvidence(root);
@@ -2128,7 +2137,7 @@ test("verify-feature: collects the captures a layer wrote this run, copies and h
 test("verify-feature: a layer that declares captures but writes none fails (feat-044)", () => {
   const root = captureFixture({ writes: [] });
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.stdout, /declares captures \(shots\/\*\*\/\*\.png\) but this run wrote none/);
     assert.notEqual(readEvidence(root).state, "passing");
@@ -2140,11 +2149,11 @@ test("verify-feature: a layer that declares captures but writes none fails (feat
 test("verify-feature: captures in a folder git tracks fail with the folder to ignore, before or after the layers (feat-044)", () => {
   const root = captureFixture({ ignore: false });
   try {
-    const leftover = run(root, "verify-feature", ["feat-001"]);
+    const leftover = verifyReviewed(root, ["feat-001"]);
     assert.equal(leftover.exit, 1, leftover.output);
     assert.match(leftover.stdout, /uncommitted change\(s\) outside harness bookkeeping[\s\S]*Declared captures are among them: add shots\/ to \.gitignore/);
     rmSync(path.join(root, "shots"), { recursive: true, force: true });
-    const fresh = run(root, "verify-feature", ["feat-001"]);
+    const fresh = verifyReviewed(root, ["feat-001"]);
     assert.equal(fresh.exit, 1, fresh.output);
     assert.match(fresh.stdout, /The verification layers left[\s\S]*Declared captures are among them: add shots\/ to \.gitignore/);
   } finally {
@@ -2165,7 +2174,7 @@ test("typecheck: malformed captures fail; declaring captures changes the checks 
   }
   const root = gitFeatureFixture([evidenceFeature({ state: "active" })]);
   try {
-    assert.equal(run(root, "verify-feature", ["feat-001"]).exit, 0);
+    assert.equal(verifyReviewed(root, ["feat-001"]).exit, 0);
     assert.doesNotMatch(run(root, "typecheck").output, /\[WARN\]/, "a layer without captures keeps its hash");
     const declarations = JSON.parse(readFileSync(path.join(root, "feature_list.json"), "utf8"));
     declarations.features[0].layers[0].captures = ["shots/*.png"];
@@ -2250,14 +2259,14 @@ test("verify-feature: a dependency whose layers changed after it passed blocks i
   const dependent = evidenceFeature({ id: "feat-002", name: "Two", dependencies: ["feat-001"] });
   writeDeclarations(root, [dependency, dependent]);
   try {
-    assert.equal(run(root, "verify-feature", ["feat-001"]).exit, 0);
+    assert.equal(verifyReviewed(root, ["feat-001"]).exit, 0);
     writeDeclarations(root, [evidenceFeature({ layers: [{ ...dependency.layers[0], cmd: `${NODE} -e "process.exit(0) // v2"` }] }), dependent]);
-    const blocked = run(root, "verify-feature", ["feat-002"]);
+    const blocked = verifyReviewed(root, ["feat-002"]);
     assert.equal(blocked.exit, 1, blocked.output);
     assert.match(blocked.output, /depends on features whose verification layers changed after they passed: feat-001/);
 
-    assert.equal(run(root, "verify-feature", ["feat-001"]).exit, 0, "re-verifying the dependency refreshes its evidence");
-    const unblocked = run(root, "verify-feature", ["feat-002"]);
+    assert.equal(verifyReviewed(root, ["feat-001"]).exit, 0, "re-verifying the dependency refreshes its evidence");
+    const unblocked = verifyReviewed(root, ["feat-002"]);
     assert.equal(unblocked.exit, 0, unblocked.output);
   } finally {
     cleanup(root);
@@ -2289,7 +2298,7 @@ test("verify-feature: a required layer that only reports SKIP fails, not passes"
     2,
   )}\n`);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, /\[FAIL\] Vacuous .* required layer reported only SKIP, nothing was verified/);
     assert.match(result.output, /set "required": false on it in feature_list\.json/);
@@ -2325,7 +2334,7 @@ test("verify-feature: a layer with required:false may report only SKIP and still
     2,
   )}\n`);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     assert.equal(shard.state, "passing");
@@ -2359,7 +2368,7 @@ test("verify-feature: a SKIP alongside a real PASS in the same layer is informat
     2,
   )}\n`);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     assert.equal(shard.state, "passing");
@@ -2398,7 +2407,7 @@ test("verify-feature: a layer whose own pass evidence uses \"PASS:\" (not \"[PAS
     2,
   )}\n`);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     assert.equal(shard.state, "passing");
@@ -2432,7 +2441,7 @@ test("verify-feature: a failing layer shows its last output lines and names its 
     2,
   )}\n`);
   try {
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, /Last lines of output:/);
     assert.match(result.output, /step one ran/);
@@ -3688,7 +3697,7 @@ test("verify-feature: a Layer 3 of npm run check runs every step even on a docs-
   try {
     write(root, "README.md", "# X\n\nMore.\n");
     commitAll(root, "docs only");
-    const result = run(root, "verify-feature", ["feat-001"]);
+    const result = verifyReviewed(root, ["feat-001"]);
     assert.equal(result.exit, 0, result.output);
     const logDir = path.join(root, ".harness", "logs", "feat-001");
     const log = readdirSync(logDir).map((file) => readFileSync(path.join(logDir, file), "utf8")).join("\n");
@@ -4279,6 +4288,187 @@ test("lint:autonomy and the brief: shipped default valid, bad values and dropped
       assert.equal(result.exit, 1, JSON.stringify(policy));
       assert.match(result.output, message);
     }
+  } finally {
+    cleanup(root);
+  }
+});
+
+// ---- feat-066 (D-075): an independent review in a fresh context is part of the gate ----
+
+const SETTLED_REVIEW = "Reviewer: subagent\n\n## Findings\n\nnone\n";
+
+// master holds feat-001 active with one clarification; branch `work` adds its committed code.
+function reviewFixture() {
+  const clarifications = [{ question: "What does x hold?", answer: "The number 1.", source: "human" }];
+  const root = splitFeatureFixture([evidenceFeature({ name: "Holds x", behavior: "x is exported and holds 1.", verification: "A test reads x.", state: "active", clarifications })]);
+  git(root, "init", "-q", "-b", "master");
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  commitAll(root, "base");
+  git(root, "checkout", "-q", "-b", "work");
+  write(root, "src/app.js", "export const x = 1;\n");
+  return { root, codeCommit: commitAll(root, "feat-001 code") };
+}
+
+test("review: prints the declaration, clarifications, checklist and diff, and names the review file (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    let result = run(root, "review", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /=== Review brief: feat-001 — Holds x \(active\) ===/);
+    assert.match(result.stdout, /the\s+author's conversation is not part of the review/);
+    assert.match(result.stdout, /## Declared behavior\nx is exported and holds 1\./);
+    assert.match(result.stdout, /## Verification\nA test reads x\./);
+    assert.match(result.stdout, /- Q: What does x hold\?\n  A: The number 1\. \(source: human\)/);
+    assert.match(result.stdout, /## Checklist \(skills\/review\/SKILL\.md\)\nskills\/review\/SKILL\.md is missing/);
+    assert.match(result.stdout, /Write it to \.harness\/reviews\/feat-001\.md/);
+    assert.match(result.stdout, /Reviewer: <fresh session\|subagent\|person>/);
+    assert.match(result.stdout, /## Diff \(git diff [0-9a-f]{7}\.\.HEAD — the merge-base with master\)/);
+    assert.match(result.stdout, /\+\+\+ b\/src\/app\.js\n@@ -0,0 \+1 @@\n\+export const x = 1;/);
+    assert.doesNotMatch(result.stdout, /NOTE: .*uncommitted/);
+
+    // The shipped skill's checklist is printed when the skill is there; uncommitted code is named, not shown.
+    write(root, "skills/review/SKILL.md", "---\nname: review\ndescription: d\n---\n# Review\n\n## Quick Reference\n\n- [ ] Diff matches the behavior\n");
+    write(root, "src/later.js", "export const y = 2;\n");
+    result = run(root, "review", ["feat-001"]);
+    assert.match(result.stdout, /## Checklist \(skills\/review\/SKILL\.md\)\n- \[ \] Diff matches the behavior/);
+    assert.match(result.stdout, /NOTE: 2 uncommitted change\(s\) are not in the diff below[^\n]*\n  skills\/review\/SKILL\.md\n  src\/later\.js/);
+    assert.doesNotMatch(result.stdout, /export const y/);
+
+    assert.equal(run(root, "review", []).exit, 1);
+    assert.match(run(root, "review", ["feat-404"]).stderr, /feature feat-404 not found/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature: refuses without a review file, before any layer runs, naming the file (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    const declarations = JSON.parse(readFileSync(path.join(root, "feature_list.json"), "utf8"));
+    declarations.features[0].layers = [{ label: "L", cmd: `${NODE} -e "require('fs').writeFileSync('layer-ran.txt','x')"`, repair: "r" }];
+    writeDeclarations(root, declarations.features);
+    commitAll(root, "layer that leaves a marker");
+    const result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /\[FAIL\] \.harness\/reviews\/feat-001\.md is missing — feat-001 has not been reviewed by a context that did not write it/);
+    assert.match(result.stdout, /run npm run review -- feat-001/);
+    assert.match(result.stdout, /--skip-review/);
+    assert.equal(existsSync(path.join(root, "layer-ran.txt")), false, "no layer may run without a review");
+    assert.equal(readEvidence(root).state, "active");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature: an open finding, a malformed review or an unknown fixed commit refuses, naming them (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: fresh session\n\n## Findings\n\n- [open] src/app.js:1 — x should be const-checked\n- [accepted: out of scope] naming\n");
+    let result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /\[FAIL\] \.harness\/reviews\/feat-001\.md has 1 open finding\(s\)/);
+    assert.match(result.stdout, /line 5: src\/app\.js:1 — x should be const-checked/);
+    assert.doesNotMatch(result.stdout, /line 6/);
+
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: fresh session\n\n## Findings\n\n- [fixed abcdef1] src/app.js:1 — x\n");
+    result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /line 5: src\/app\.js:1 — x \(fixed in abcdef1, which is not a commit in this repository\)/);
+
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: my friend\n\n## Findings\n\n- looks fine\n");
+    result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /\[FAIL\] \.harness\/reviews\/feat-001\.md is not a valid review:/);
+    assert.match(result.stdout, /reviewer "my friend" is not one of: fresh session, subagent, person/);
+    assert.match(result.stdout, /line 5: a finding starts with \[fixed <commit>\], \[accepted: <reason>\] or \[open\]/);
+    assert.equal(readEvidence(root).state, "active");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature: passes when every finding is fixed or accepted, or there is none, and records the reviewer (feat-066)", () => {
+  const { root, codeCommit } = reviewFixture();
+  try {
+    // An uncommitted review file is bookkeeping: it does not make the tree dirty.
+    write(root, ".harness/reviews/feat-001.md", `Reviewer: person — the maintainer\n\n## Findings\n\n- [fixed ${codeCommit}] src/app.js:1 — x was 2\n  The behavior says 1.\n- [accepted: the name is the declared one] x is a short name\n`);
+    let result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    let { state, evidence } = readEvidence(root);
+    assert.equal(state, "passing");
+    assert.equal(evidence.bound, true);
+    assert.deepEqual(evidence.review, { file: ".harness/reviews/feat-001.md", reviewer: "person" });
+
+    write(root, ".harness/reviews/feat-001.md", SETTLED_REVIEW);
+    result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    ({ evidence } = readEvidence(root));
+    assert.deepEqual(evidence.review, { file: ".harness/reviews/feat-001.md", reviewer: "subagent" });
+    assert.doesNotMatch(run(root, "brief").stdout, /review: skipped/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature --skip-review: passes without a review, records review: skipped, and the brief shows it (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    const result = run(root, "verify-feature", ["feat-001", "--skip-review"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /evidence records review: skipped/);
+    const { state, evidence } = readEvidence(root);
+    assert.equal(state, "passing");
+    assert.equal(evidence.review, "skipped");
+    assert.match(run(root, "brief").stdout, /review: skipped \(passed with verify-feature --skip-review, no fresh-context review\): feat-001/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("evidence-check: a review file committed after the evidence commit is bookkeeping (feat-066)", () => {
+  const { root, codeCommit } = reviewFixture();
+  try {
+    markPassing(root, "feat-001", codeCommit);
+    write(root, ".harness/reviews/feat-001.md", SETTLED_REVIEW);
+    commitAll(root, "record evidence and the review");
+    const result = run(root, "evidence-check");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Evidence matches the merged code for feat-001/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: review files must name a reviewer, list findings with a mark or say none, and name a declared feature (feat-066)", () => {
+  const root = splitFeatureFixture([evidenceFeature()]);
+  try {
+    assert.equal(run(root, "lint:reviews").exit, 0, "no reviews folder, nothing to check");
+    write(root, ".harness/reviews/feat-001.md", "# Review of feat-001\n\nReviewer: fresh session\n\n## Findings\n\n- none\n\n## Notes\n\n- not a finding\n");
+    let result = run(root, "lint:reviews");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Review files are well-formed \(1\)/);
+    const cases = [
+      ["## Findings\n\nnone\n", /no "Reviewer: <fresh session\|subagent\|person>" line/],
+      ["Reviewer: a bot\n\n## Findings\n\nnone\n", /reviewer "a bot" is not one of/],
+      ["Reviewer: subagent\n", /no "## Findings" section/],
+      ["Reviewer: subagent\n\n## Findings\n\n", /"## Findings" lists no finding/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [fixed] it\n", /line 5: \[fixed\] needs the commit/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [accepted] it\n", /line 5: \[accepted\] needs the reason/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [maybe] it\n", /line 5: a finding starts with/],
+    ];
+    for (const [text, message] of cases) {
+      write(root, ".harness/reviews/feat-001.md", text);
+      result = run(root, "lint:reviews");
+      assert.equal(result.exit, 1, text);
+      assert.match(result.output, /\.harness\/reviews\/feat-001\.md: /);
+      assert.match(result.output, message);
+    }
+    write(root, ".harness/reviews/feat-001.md", SETTLED_REVIEW);
+    write(root, ".harness/reviews/feat-009.md", SETTLED_REVIEW);
+    result = run(root, "lint:reviews");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.harness\/reviews\/feat-009\.md: feat-009 is not a feature declared in feature_list\.json/);
   } finally {
     cleanup(root);
   }

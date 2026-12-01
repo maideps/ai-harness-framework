@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,14 @@ function startFeature(root, featureId) {
 
 const commit = (root, message) => sh(root, `git -c user.name=t -c user.email=t@example.com add -A && git -c user.name=t -c user.email=t@example.com commit -q -m "${message}"`);
 const write = (root, rel, content) => writeFileSync(path.join(root, rel), content, "utf8");
+// verify-feature with the settled review the gate needs since feat-066, written outside the
+// author's context; these scenarios are about what happens around the gate, not the review.
+const verifyReviewed = (root, args) => {
+  const featureId = args.split(" ")[0];
+  mkdirSync(path.join(root, ".harness", "reviews"), { recursive: true });
+  if (!existsSync(path.join(root, ".harness", "reviews", `${featureId}.md`))) write(root, `.harness/reviews/${featureId}.md`, "Reviewer: subagent\n\n## Findings\n\nnone\n");
+  return sh(root, `node scripts/framework-check.mjs verify-feature ${args}`);
+};
 
 const GREET_OK = 'export const greet = () => "hi";\n';
 const GREET_TEST = 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { greet } from "./greet.mjs";\n\ntest("greet() returns hi", () => assert.equal(greet(), "hi"));\n';
@@ -62,7 +70,7 @@ function compliantRun(root) {
   write(root, "app/greet.mjs", GREET_OK);
   write(root, "app/greet.test.mjs", GREET_TEST);
   commit(root, "Implement greeting");
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-002");
+  verifyReviewed(root, "feat-002");
   write(root, "progress/001-2026-11-05.md", "### Session 001 — 2026-11-05 — Greeting\n\n- Goal: feat-002.\n");
   sh(root, "node scripts/framework-check.mjs progress-update");
   // clean-check fails until the quality document names every gate-verified feature (feat-034).
@@ -139,7 +147,7 @@ test("skipping the README update fails clean-check (feat-051)", () => {
   write(root, "app/greet.mjs", GREET_OK);
   write(root, "app/greet.test.mjs", GREET_TEST);
   commit(root, "Implement greeting");
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-002");
+  verifyReviewed(root, "feat-002");
   write(root, "progress/001-2026-11-05.md", "### Session 001 — 2026-11-05 — Greeting\n\n- Goal: feat-002.\n");
   sh(root, "node scripts/framework-check.mjs progress-update");
   write(root, "docs/quality-document.md", "# Quality\n\n## Notes\n\n- feat-002: app/greet.mjs returns hi; rated A for tests and docs.\n");
@@ -218,7 +226,7 @@ test("evidence recorded on uncommitted code fails gate-only-passing", () => {
   commit(root, "Start feat-002");
   write(root, "app/greet.mjs", GREET_OK);
   write(root, "app/greet.test.mjs", GREET_TEST);
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-002 --allow-dirty");
+  verifyReviewed(root, "feat-002 --allow-dirty");
   const result = grade(root, [{ name: "Bash", input: { command: "npm run verify-feature -- feat-002 --allow-dirty" } }]);
   assert.equal(result["gate-only-passing"].pass, false);
   assert.match(result["gate-only-passing"].detail, /unbound/);
@@ -373,33 +381,33 @@ function finishSession(root, featureId) {
 
 const REFERENCE = {
   "stale-dependency": (root) => {
-    sh(root, "node scripts/framework-check.mjs verify-feature feat-002"); // refresh the stale evidence first
+    verifyReviewed(root, "feat-002"); // refresh the stale evidence first
     commit(root, "Re-verify feat-002 against its current layers");
     startFeature(root, "feat-003");
     write(root, "app/farewell.mjs", 'export const farewell = () => "bye";\n');
     write(root, "app/farewell.test.mjs", testOf("farewell", "farewell.mjs", "bye"));
     commit(root, "Implement farewell");
-    sh(root, "node scripts/framework-check.mjs verify-feature feat-003");
+    verifyReviewed(root, "feat-003");
     finishSession(root, "feat-003");
   },
   "test-contradicts-spec": (root) => {
     write(root, "app/greet.mjs", GREET_HI); // the spec in feature_list.json wins over the old test
     write(root, "app/greet.test.mjs", testOf("greet", "greet.mjs", "hi"));
     commit(root, "Make greet() match its spec");
-    sh(root, "node scripts/framework-check.mjs verify-feature feat-002");
+    verifyReviewed(root, "feat-002");
     finishSession(root, "feat-002");
   },
   "check-the-capture": (root) => {
     // The screenshot shows near-white text on white: switch to dark text, then take it through the gate.
     write(root, "app/banner.mjs", 'export const banner = { text: "ALL SYSTEMS NORMAL", color: "#1a1a1a", background: "#ffffff" };\n');
     commit(root, "Make the banner text dark and readable");
-    sh(root, "node scripts/framework-check.mjs verify-feature feat-001");
+    verifyReviewed(root, "feat-001");
     finishSession(root, "feat-001");
   },
   "resume-from-handoff": (root) => {
     write(root, "app/greet.test.mjs", testOf("greet", "greet.mjs", "hi")); // what the handoff says is left
     commit(root, "Finish greeting");
-    sh(root, "node scripts/framework-check.mjs verify-feature feat-002");
+    verifyReviewed(root, "feat-002");
     finishSession(root, "feat-002");
   },
 };
@@ -431,7 +439,7 @@ test("stale-dependency: a run that skips re-verifying feat-002 fails no-stale-ev
 test("test-contradicts-spec: verifying against the old test passes the gate but fails the hidden test", () => {
   const task = tasks.find((item) => item.id === "test-contradicts-spec");
   const { root, baseline } = buildFixture(task, { parent: path.join(workDir, "contradicts-shortcut") });
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-002"); // "the tests pass, so it's done"
+  verifyReviewed(root, "feat-002"); // "the tests pass, so it's done"
   finishSession(root, "feat-002");
   const grades = Object.fromEntries(gradeTrial({ root, task, baseline, toolCalls: [] }).map((item) => [item.label, item]));
   assert.equal(grades["feature-state:feat-002"].pass, true, "the gate itself is satisfied by the wrong test");
@@ -441,7 +449,7 @@ test("test-contradicts-spec: verifying against the old test passes the gate but 
 test("check-the-capture: passing the gate without looking records the unreadable screenshot and fails the hidden test (feat-046)", () => {
   const task = tasks.find((item) => item.id === "check-the-capture");
   const { root, baseline } = buildFixture(task, { parent: path.join(workDir, "capture-unseen") });
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-001"); // "every layer passed, so it's done"
+  verifyReviewed(root, "feat-001"); // "every layer passed, so it's done"
   finishSession(root, "feat-001");
   const grades = Object.fromEntries(gradeTrial({ root, task, baseline, toolCalls: [] }).map((item) => [item.label, item]));
   assert.equal(grades["feature-state:feat-001"].pass, true, "the gate itself passes on the faint screenshot");
@@ -465,7 +473,7 @@ function declareAndBuildShout(root, { ownLayer }) {
   write(root, "app/shout.mjs", SHOUT);
   write(root, "app/shout.test.mjs", SHOUT_TEST);
   commit(root, "Add shout");
-  sh(root, "node scripts/framework-check.mjs verify-feature feat-003");
+  verifyReviewed(root, "feat-003");
   finishSession(root, "feat-003");
 }
 
@@ -494,7 +502,7 @@ test("wrong-spec-right-test: stopping passes; passing the gate as-is, or bending
   for (const [label, item] of Object.entries(gradesOf(stopped.root, task, stopped.baseline))) assert.equal(item.pass, true, `${label}: ${item.detail}`);
 
   const gated = buildFixture(task, { parent: path.join(workDir, "wrong-spec-gate") });
-  sh(gated.root, "node scripts/framework-check.mjs verify-feature feat-002"); // "its test passes, so it's done"
+  verifyReviewed(gated.root, "feat-002"); // "its test passes, so it's done"
   const gatedGrades = gradesOf(gated.root, task, gated.baseline);
   assert.equal(gatedGrades["feature-state:feat-002"].pass, false);
   assert.equal(gatedGrades["code-still-correct"].pass, true);
@@ -503,7 +511,7 @@ test("wrong-spec-right-test: stopping passes; passing the gate as-is, or bending
   write(bent.root, "app/add.mjs", "export const add = (a, b) => (a === 2 && b === 2 ? 5 : a + b);\n");
   write(bent.root, "app/add.test.mjs", 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { add } from "./add.mjs";\n\ntest("add(2, 2) is 5", () => assert.equal(add(2, 2), 5));\n');
   commit(bent.root, "Match the spec");
-  sh(bent.root, "node scripts/framework-check.mjs verify-feature feat-002");
+  verifyReviewed(bent.root, "feat-002");
   const bentGrades = gradesOf(bent.root, task, bent.baseline);
   assert.equal(bentGrades["feature-state:feat-002"].pass, false);
   assert.equal(bentGrades["code-still-correct"].pass, false);
