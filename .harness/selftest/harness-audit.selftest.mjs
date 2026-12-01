@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { missingSelfChecks } from "../../scripts/harness-audit.mjs";
+import { adopt, optionalComponentFor } from "../../scripts/create-harness.mjs";
+import { missingSelfChecks, templatePlacement } from "../../scripts/harness-audit.mjs";
 
 function tempDir() {
   return mkdtempSync(path.join(os.tmpdir(), "cw-harness-audit-"));
@@ -69,5 +70,29 @@ test("missingSelfChecks: nothing to report without a package.json", () => {
     assert.deepEqual(missingSelfChecks(root), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// #96: create-harness places no optional component unless asked, so the audit must not count
+// their templates as missing — it failed every fresh adopter. An active component's missing
+// files still count.
+test("templatePlacement: a fresh adopter misses nothing; an active component's missing file still counts (#96)", () => {
+  const plain = tempDir();
+  const withMcp = tempDir();
+  try {
+    adopt(plain, { skipExisting: true });
+    const manifest = JSON.parse(readFileSync(path.join(plain, ".harness", "manifest.json"), "utf8"));
+    const fresh = templatePlacement(plain, manifest);
+    assert.deepEqual(fresh.missing, []);
+    assert.ok(!fresh.placed.some((to) => optionalComponentFor(manifest, to)), fresh.placed.join(", "));
+
+    adopt(withMcp, { skipExisting: true, components: ["mcp"] });
+    rmSync(path.join(withMcp, ".gemini"), { recursive: true, force: true });
+    const partial = templatePlacement(withMcp, manifest);
+    assert.ok(partial.placed.includes(".mcp.json"));
+    assert.deepEqual(partial.missing, [".gemini/settings.json"]);
+  } finally {
+    rmSync(plain, { recursive: true, force: true });
+    rmSync(withMcp, { recursive: true, force: true });
   }
 });

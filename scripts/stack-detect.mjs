@@ -20,7 +20,11 @@ export const LAYERS = ["lint", "typecheck", "test", "build", "e2e", "dev"];
 // its layers would never resolve (D-010).
 export function detectRuntime(cwd = ".") {
   const at = (rel) => existsSync(path.join(cwd, rel));
-  if (at("pyproject.toml") || at("requirements.txt")) return "python";
+  if (at("pyproject.toml")) return "python";
+  // A requirements.txt alone is a weak signal: Node products often carry one for docs or
+  // helper scripts. A package.json that declares dependencies is the product (#97); the
+  // harness's own package.json declares none, so a Python adopter still resolves to python.
+  if (at("requirements.txt") && !(at("package.json") && hasNodeDependencies(cwd))) return "python";
   if (at("go.mod")) return "go";
   if (at("Cargo.toml")) return "rust";
   if (at("pom.xml") || at("build.gradle") || at("build.gradle.kts")) return "jvm";
@@ -61,6 +65,19 @@ function hasNodeDependencies(cwd = ".") {
   } catch {
     return true;
   }
+}
+
+// Whether pyproject.toml declares a "dev" optional-dependency group (pip's [dev] extra),
+// as a [project.optional-dependencies] table key or an inline optional-dependencies table.
+function hasDevExtra(pyproject) {
+  if (/^\s*optional-dependencies\s*=\s*\{[^}]*\bdev\s*=/m.test(pyproject)) return true;
+  let inSection = false;
+  for (const line of pyproject.split(/\r?\n/)) {
+    const section = line.match(/^\s*\[([^\]]+)\]/);
+    if (section) inSection = section[1].trim() === "project.optional-dependencies";
+    else if (inSection && /^\s*"?dev"?\s*=/.test(line)) return true;
+  }
+  return false;
 }
 
 function toolAvailable(probe, cwd = ".") {
@@ -343,9 +360,24 @@ export function getInstallCommand(cwd = ".") {
       }
     }
     case "python": {
+      const at = (rel) => existsSync(path.join(cwd, rel));
       // --locked needs a lockfile; a [tool.uv] project without one lets uv sync create it.
-      if (!isUvProject(cwd)) return `pip install -e ".[dev]"`;
-      return existsSync(path.join(cwd, "uv.lock")) ? "uv sync --locked" : "uv sync";
+      if (isUvProject(cwd)) return at("uv.lock") ? "uv sync --locked" : "uv sync";
+      // Poetry dev groups are not a [dev] extra, and the layers run through `poetry run` (#98).
+      if (at("poetry.lock")) return "poetry install";
+      let pyproject = "";
+      try {
+        pyproject = readFileSync(path.join(cwd, "pyproject.toml"), "utf8");
+      } catch {
+        // no pyproject.toml
+      }
+      // Only an installable project takes an editable install, and only a declared dev
+      // extra takes [dev]; pip refuses ".[dev]" without setup.py or a [project] table (#98).
+      if (/^\s*\[project\]/m.test(pyproject) || at("setup.py")) {
+        return hasDevExtra(pyproject) ? `pip install -e ".[dev]"` : "pip install -e .";
+      }
+      const requirements = ["requirements.txt", "requirements-dev.txt"].filter(at);
+      return requirements.length > 0 ? `pip install ${requirements.map((file) => `-r ${file}`).join(" ")}` : "";
     }
     case "go": return "go mod download";
     case "rust": return "cargo fetch";
@@ -357,9 +389,12 @@ export function getInstallCommand(cwd = ".") {
 // both separators: / on POSIX and \ on Windows paths.
 export const PY_COMPILE_EXCLUDE = "(^|[/\\\\])(\\.?venv|env|node_modules|build|dist|__pycache__)([/\\\\]|$)";
 
+// pytest exits 5 when it collects no tests: not a failure, but nothing verified (#97).
+const NO_TESTS_COLLECTED = { 5: "pytest collected no tests" };
+
 // The stack's verification chain for init.sh: an ordered list of steps, each
-// with its own allowed exit codes (python's pytest exits 5 when no tests exist,
-// which is not a failure). Steps with an args array run without a shell.
+// with its own allowed exit codes, plus skipExitCodes (code -> reason) for exits
+// that verified nothing and report SKIP. Steps with an args array run without a shell.
 export function getVerifyChain(cwd = ".") {
   const runtime = detectRuntime(cwd);
   switch (runtime) {
@@ -383,7 +418,7 @@ export function getVerifyChain(cwd = ".") {
     case "python": {
       if (isUvProject(cwd)) {
         return [
-          { cmd: "uv", args: ["run", "pytest", "-q"], allowedExitCodes: [0, 5] },
+          { cmd: "uv", args: ["run", "pytest", "-q"], allowedExitCodes: [0], skipExitCodes: NO_TESTS_COLLECTED },
           {
             cmd: "uv",
             args: ["run", "python", "-m", "compileall", "-q", "-x", PY_COMPILE_EXCLUDE, "."],
@@ -396,7 +431,7 @@ export function getVerifyChain(cwd = ".") {
       const [interpreter, ...flags] = py.split(/\s+/).filter(Boolean);
       // argv steps run without a shell so the regex pipes survive Windows cmd.
       return [
-        { cmd: interpreter, args: [...flags, "-m", "pytest", "-q"], allowedExitCodes: [0, 5] },
+        { cmd: interpreter, args: [...flags, "-m", "pytest", "-q"], allowedExitCodes: [0], skipExitCodes: NO_TESTS_COLLECTED },
         { cmd: interpreter, args: [...flags, "-m", "compileall", "-q", "-x", PY_COMPILE_EXCLUDE, "."], allowedExitCodes: [0] },
       ];
     }

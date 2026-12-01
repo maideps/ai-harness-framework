@@ -375,7 +375,7 @@ test("adopt: uv Python products install uv before running project setup", () => 
     const workflow = ciWorkflowOf(root);
     assert.ok(workflow.indexOf("setup-python") < workflow.indexOf("setup-uv"));
     assert.ok(workflow.indexOf("setup-uv") < workflow.indexOf("npm run setup --if-present"));
-    assert.match(workflow, /astral-sh\/setup-uv@v10/);
+    assert.match(workflow, /astral-sh\/setup-uv@v7\n/);
   } finally {
     cleanup(root);
   }

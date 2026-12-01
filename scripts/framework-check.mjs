@@ -1585,11 +1585,9 @@ function ensureManifest() {
   // INSTANCE and TEMPLATES is an error.
   let tracked = [];
   try {
-    tracked = execSync("git ls-files", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-      .split(/\r?\n/)
-      .filter(Boolean);
-  } catch {
-    // not a git repository — coverage cannot be checked
+    tracked = listTrackedFiles() ?? []; // null: not a git repository — coverage cannot be checked
+  } catch (err) {
+    fail(err.message);
   }
   if (tracked.length > 0) {
     const category = (file) => {
@@ -1800,10 +1798,10 @@ function runLayer(layer) {
     execSync(cmd, { stdio: "inherit", shell: true, env });
     console.log(`  [PASS] ${banner} complete (${cmd})`);
   } catch (err) {
-    // pytest exits 5 when no tests were collected — not a failure.
-    const allowed = stack === "python" && layer === "test" ? [0, 5] : [0];
-    if (allowed.includes(err.status ?? 1)) {
-      console.log(`  [PASS] ${banner} complete (${cmd})`);
+    // pytest exits 5 when no tests were collected — not a failure, but nothing was verified
+    // either, so it reports SKIP, never PASS (#97).
+    if (stack === "python" && layer === "test" && err.status === 5) {
+      console.log(`  [SKIP] ${banner}: pytest collected no tests (${cmd})`);
     } else {
       console.log(`  [FAIL] ${banner} failed (exit ${err.status ?? 1})`);
       process.exit(1);
@@ -1823,6 +1821,7 @@ function warnUntrackedFiles() {
     untracked = execSync("git ls-files --others --exclude-standard", {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: GIT_MAX_BUFFER,
     })
       .split(/\r?\n/)
       .filter(Boolean);
@@ -1887,11 +1886,22 @@ function checkArch() {
       }
       continue;
     }
+    // A command rule passes only when its check exits 0 AND its output matches expect (#93):
+    // output alone let a failing check pass when its FAIL message contained "PASS", and a
+    // missing expect compiled to a regex that matches everything.
+    if (typeof rule.check !== "string" || !rule.check.trim() || typeof rule.expect !== "string" || !rule.expect) {
+      console.log(`  [FAIL] rule ${rule.id}: a command rule needs a non-empty check and expect`);
+      console.log("");
+      passing = false;
+      continue;
+    }
     let output = "";
+    let exitCode = 0;
     try {
       output = execSync(rule.check, { encoding: "utf8", shell: true });
     } catch (err) {
       output = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+      exitCode = err.status ?? 1;
     }
 
     let matched = false;
@@ -1901,7 +1911,13 @@ function checkArch() {
       fail(`rule ${rule.id} has an invalid expect pattern: ${rule.expect}`);
     }
 
-    if (matched) {
+    if (exitCode !== 0) {
+      console.log(`  [FAIL] ${rule.what} (check exited ${exitCode})`);
+      console.log(`  Why: ${rule.why}`);
+      console.log(`  Fix: ${rule.fix}`);
+      console.log("");
+      passing = false;
+    } else if (matched) {
       console.log("  [PASS]");
     } else {
       console.log(`  [FAIL] ${rule.what}`);
@@ -1935,14 +1951,19 @@ function findForbiddenPattern(rule) {
   const globList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string" && item);
   if (!globList(rule.paths) || rule.paths.length === 0) return { error: "a forbid rule needs a non-empty paths list of globs" };
   if (rule.allow !== undefined && !globList(rule.allow)) return { error: "allow must be a list of globs" };
-  const listed = spawnSync("git", ["ls-files", "-z"], { encoding: "utf8" });
+  let tracked;
+  try {
+    tracked = listTrackedFiles();
+  } catch (err) {
+    return { error: err.message };
+  }
   // Like arch-005's classification coverage, the search needs git's index; a project that is
   // not a repository yet (a fresh adopter) reports SKIP instead of failing.
-  if (listed.error || (listed.status ?? 1) !== 0) return { skip: "not a git repository — forbid rules search tracked files" };
+  if (tracked === null) return { skip: "not a git repository — forbid rules search tracked files" };
   const included = rule.paths.map(globToRegExp);
   const allowed = (rule.allow ?? []).map(globToRegExp);
   const hits = [];
-  for (const file of listed.stdout.split("\0").filter(Boolean).sort()) {
+  for (const file of tracked.sort()) {
     if (!included.some((glob) => glob.test(file)) || allowed.some((glob) => glob.test(file))) continue;
     let text;
     try {
@@ -2696,12 +2717,16 @@ function verifyFeature(featureId, { allowDirty = false } = {}) {
     // and a pass can be audited; the evidence names the log, the command and the duration.
     const logFile = `${logDir}/${String(index + 1).padStart(2, "0")}-${slugify(layer.label)}.log`;
     const started = Date.now();
+    // A gate never scopes: a Layer 3 of npm run check runs every step (feat-056). And a gate
+    // started from inside a `node --test` run must not pass on its NODE_TEST_CONTEXT, which
+    // makes every `node --test` a layer runs skip its files and exit 0 (#101).
+    const layerEnv = { ...process.env, HARNESS_CHECK_FULL: "1" };
+    delete layerEnv.NODE_TEST_CONTEXT;
     const run = spawnSync(layer.cmd, {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "pipe"],
       shell: true,
-      // A gate never scopes: a Layer 3 of npm run check runs every step (feat-056).
-      env: { ...process.env, HARNESS_CHECK_FULL: "1" },
+      env: layerEnv,
       maxBuffer: 256 * 1024 * 1024,
     });
     const durationMs = Date.now() - started;
@@ -2908,6 +2933,21 @@ function isGitRepo() {
   }
 }
 
+// Git's file lists outgrow the 1 MiB child-output default in large repositories, and the
+// overflow (ENOBUFS) used to read as "not a git repository", so checks passed unchecked (#94).
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
+// Tracked paths, unquoted (-z), or null outside a git repository. Any other failure throws:
+// a listing that could not be read must never look like an empty one.
+function listTrackedFiles() {
+  if (!isGitRepo()) return null;
+  const listed = spawnSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
+  if (listed.error || (listed.status ?? 1) !== 0) {
+    throw new Error(`git ls-files failed: ${listed.error?.message ?? (listed.stderr ?? "").trim()}`);
+  }
+  return listed.stdout.split("\0").filter(Boolean);
+}
+
 // ---- Worktree lanes (feat-010, D-017) -----------------------------------
 // A lane is a sibling git worktree checked out on branch `lane/<feature-id>`.
 // Git's own branch-checkout exclusivity — a branch can only be checked out
@@ -2916,7 +2956,7 @@ function isGitRepo() {
 // so worktree paths containing spaces are never reinterpreted.
 
 function gitCapture(args) {
-  const result = spawnSync("git", args, { encoding: "utf8" });
+  const result = spawnSync("git", args, { encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
   if (result.error || (result.status ?? 1) !== 0) {
     return null;
   }
@@ -3704,23 +3744,26 @@ function runProjectChain() {
     const display = step.args ? `${step.cmd} ${step.args.join(" ")}` : step.cmd;
     console.log(`--- Running: ${display} ---`);
     const allowed = step.allowedExitCodes ?? [0];
+    let code = 0;
     if (Array.isArray(step.args)) {
       // Run without a shell so argument characters (|, quotes, $) are never
       // reinterpreted — cmd.exe treats single quotes as literal and `|` as a
       // pipe, which broke python's compileall regex on Windows.
       const result = spawnSync(step.cmd, step.args, { stdio: "inherit" });
-      const code = result.error ? 1 : (result.status ?? 1);
-      if (!allowed.includes(code)) {
-        process.exit(1);
-      }
+      code = result.error ? 1 : (result.status ?? 1);
     } else {
       try {
         execSync(step.cmd, { stdio: "inherit", shell: true });
       } catch (err) {
-        if (!allowed.includes(err.status ?? 1)) {
-          process.exit(1);
-        }
+        code = err.status ?? 1;
       }
+    }
+    // An exit code the step marks as "nothing to verify" (pytest's 5: no tests collected)
+    // is reported as SKIP rather than passing silently (#97).
+    if (step.skipExitCodes?.[code]) {
+      console.log(`[SKIP] ${step.skipExitCodes[code]} — not verified`);
+    } else if (!allowed.includes(code)) {
+      process.exit(1);
     }
   }
 }

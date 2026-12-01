@@ -746,6 +746,50 @@ test("check-arch: fails on an invalid expect regex", () => {
   }
 });
 
+// #93: the exit code decides first; output that happens to contain the expect text no longer
+// turns a failing check into a pass.
+test("check-arch: fails a rule whose check exits non-zero even when its output matches expect (#93)", () => {
+  const root = archRulesFixture([
+    {
+      id: "arch-fixture-004",
+      description: "fixture rule whose check fails while naming a PASS-like file",
+      check: `${NODE} -e "console.log('FAIL: unclassified PASSWORDS.txt'); process.exit(1)"`,
+      expect: "PASS",
+      what: "the check failed",
+      why: "fixture",
+      fix: "fixture",
+    },
+  ]);
+  try {
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /\[FAIL\] the check failed \(check exited 1\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("check-arch: fails a command rule with no expect instead of matching everything (#93)", () => {
+  const root = archRulesFixture([
+    {
+      id: "arch-fixture-005",
+      description: "fixture rule with a misspelled expect key",
+      check: `${NODE} -e "console.log('OK')"`,
+      expected: "OK",
+      what: "fixture",
+      why: "fixture",
+      fix: "fixture",
+    },
+  ]);
+  try {
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /arch-fixture-005: a command rule needs a non-empty check and expect/);
+  } finally {
+    cleanup(root);
+  }
+});
+
 // ---- check-arch "forbid" rules (feat-041) ----------------------------------
 
 function forbidRule(overrides = {}) {
@@ -818,6 +862,51 @@ test("check-arch forbid: never reports allowed or untracked paths (feat-041)", (
     assert.doesNotMatch(result.stdout, /forbidden match/);
   } finally {
     cleanup(root);
+  }
+});
+
+// #94: a tracked-file list larger than the 1 MiB child-output default overflowed, and the
+// overflow read as "not a git repository", so every forbid rule reported SKIP and passed.
+// The padding entries live only in the index (one shared empty blob), which keeps this fast.
+test("check-arch forbid: still searches when git's file list exceeds 1 MiB (#94)", () => {
+  const root = forbidFixture([forbidRule()], { "src/a.js": "legacyCall(1);\n" });
+  try {
+    const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "", encoding: "utf8" }).stdout.trim();
+    const name = "p".repeat(180);
+    const entries = Array.from({ length: 7000 }, (_, i) => `100644 ${blob}\tpad/${i}-${name}\n`).join("");
+    const added = spawnSync("git", ["update-index", "--index-info"], { cwd: root, input: entries, encoding: "utf8" });
+    assert.equal(added.status, 0, added.stderr);
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /src\/a\.js:1: legacyCall\(1\);/);
+    assert.doesNotMatch(result.stdout, /not a git repository/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+// #97: pytest exits 5 when it collects no tests; run-layer reported that as PASS, so a
+// layer that verified nothing counted as verified. A stub uv exits 5 for the run (ending in
+// -q) and 0 for the availability probes (ending in --version).
+test("run-layer: a python test layer whose pytest collects no tests reports SKIP, not PASS (#97)", () => {
+  const root = fixture();
+  const bin = fixture();
+  try {
+    write(root, "pyproject.toml", "[project]\nname = \"x\"\n");
+    write(root, "uv.lock", "");
+    if (process.platform === "win32") {
+      writeFileSync(path.join(bin, "uv.cmd"), "@echo off\r\nset last=\r\nfor %%a in (%*) do set last=%%~a\r\nif \"%last%\"==\"-q\" exit /b 5\r\nexit /b 0\r\n");
+    } else {
+      writeFileSync(path.join(bin, "uv"), "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\n[ \"$last\" = \"-q\" ] && exit 5\nexit 0\n", { mode: 0o755 });
+    }
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const result = run(root, "run-layer", ["test"], { [pathKey]: `${bin}${path.delimiter}${process.env[pathKey] ?? ""}` });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /\[SKIP\] Layer 2: Runtime Tests: pytest collected no tests \(uv run python -m pytest -q\)/);
+    assert.doesNotMatch(result.stdout, /\[PASS\]/);
+  } finally {
+    cleanup(root);
+    cleanup(bin);
   }
 });
 
