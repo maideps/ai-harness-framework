@@ -1122,3 +1122,19 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: the record no longer depends on the agent remembering at the end of a session, and it works the same for every agent.
 - Negative: an agent that opens `SKILL.md` directly is not recorded; like every other harness rule, the command makes the right path the easy one and the shortcut visible, not impossible.
+
+### D-071: harness-upgrade edits package.json only to move a shipped check chain
+
+**Date:** 2026-11-30
+**Status:** accepted
+**Context:** Since feat-056 `npm run check` is the runner's scoping mode and the full chain lives in `check-full`, but package.json is adopter-owned and the upgrade never edits it, so every existing adopter kept the unscoped chain until it rewrote two scripts by hand, and the upgrade only listed `check-full` as a missing script.
+**Decision:**
+- `harness-upgrade --apply-scripts` moves `check` to `check-full` and sets `check` to `node scripts/framework-check.mjs check`, only when `check` is exactly one of the two chains the harness shipped and no `check-full` exists. The edit is textual (the one line becomes two, same indentation, comma and line ending), is parsed back before writing, and package.json joins the upgrade's backup.
+- A customised `check` is never edited: the upgrade prints the two scripts to write. Without `--apply-scripts` it only reports, naming the option; `--dry-run` shows the change.
+**Alternatives considered:**
+- Edit any `check` by appending it to `check-full` — rejected: a customised chain may hold steps that are not a plain `&&` chain or that the scoping would wrongly skip; its owner decides.
+- Rewrite package.json with `JSON.stringify` — rejected: it reformats the whole file and reorders nothing but still changes every line's layout, which adopters review as noise.
+- Apply by default — rejected: the upgrade has never edited package.json; an explicit option keeps that an adopter's choice.
+**Consequences:**
+- Positive: an adopter on a shipped chain gets the scoped check with one flag; everyone else gets exact instructions.
+- Negative: a chain that differs by a single space from a shipped one counts as customised.
