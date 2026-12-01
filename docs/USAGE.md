@@ -15,7 +15,7 @@ make help        # list all available commands
 
 ## Stack Detection
 
-`scripts/stack-detect.mjs` is the single source of truth for "what kind of project is this". It detects the runtime from manifest markers — node (`package.json`), python (`pyproject.toml`, or `requirements.txt` when `package.json` declares no dependencies), go (`go.mod`), rust (`Cargo.toml`), jvm (`pom.xml`/gradle), dotnet (`.csproj`/`.sln`) — and resolves the right command per verification layer (`ruff`, `mypy`, `pytest`, `go vet`/`test`/`build`, `cargo test`/`build`, `mvn test`, `dotnet test`, …).
+`scripts/stack-detect.mjs` is the single source of truth for "what kind of project is this". It detects the runtime from manifest markers — node (`package.json`), python (`pyproject.toml`, `setup.py`, `Pipfile`, or `requirements.txt` when `package.json` declares no dependencies), go (`go.mod`), rust (`Cargo.toml`), jvm (`pom.xml`, or `build.gradle(.kts)`/`settings.gradle(.kts)` for Gradle), dotnet (`.csproj`/`.fsproj`/`.vbproj`/`.sln`/`.slnx`) — and resolves the right command per verification layer (`ruff`, `mypy`, `pytest`, `go vet`/`test`/`build`, `cargo test`/`build`, `mvn test`, `dotnet test`, …). Outside node, the `dev` layer runs `docker compose up` when the project has a Compose file (`compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`).
 
 Python layers use `uv run` when `uv.lock` is present, `poetry run` when `poetry.lock` is present, or the project `.venv` interpreter when available. Mypy uses configured `files` from `pyproject.toml`, `mypy.ini`, `.mypy.ini` or `setup.cfg`; otherwise it checks `src/`.
 

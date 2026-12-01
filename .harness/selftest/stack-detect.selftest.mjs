@@ -79,6 +79,53 @@ test("detectRuntime: requirements.txt next to a package.json with dependencies i
   rmSync(pythonAdopter, { recursive: true, force: true });
 });
 
+// #132: each of these layouts fell through to node, because the harness's own package.json is
+// always present, and the node test layer never ran the product's tests.
+test("detectRuntime: setup.py, Pipfile, .fsproj/.vbproj/.slnx and settings.gradle layouts (#132)", () => {
+  const cases = [
+    ["setup.py", "python"],
+    ["Pipfile", "python"],
+    ["app.fsproj", "dotnet"],
+    ["app.vbproj", "dotnet"],
+    ["app.slnx", "dotnet"],
+    ["settings.gradle", "jvm"],
+    ["settings.gradle.kts", "jvm"],
+  ];
+  for (const [file, expected] of cases) {
+    const root = fixture({ "package.json": "{}", [file]: "" });
+    assert.equal(detectRuntime(root), expected, `${file} should resolve to ${expected}`);
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  const gradle = fixture({ "settings.gradle.kts": "", gradlew: "", "gradlew.bat": "" });
+  assert.equal(resolveLayer("jvm", "test", gradle).cmd, process.platform === "win32" ? ".\\gradlew.bat test" : "sh ./gradlew test");
+  rmSync(gradle, { recursive: true, force: true });
+
+  const setupPy = fixture({ "package.json": "{}", "setup.py": "" });
+  assert.equal(getInstallCommand(setupPy), "pip install -e .");
+  rmSync(setupPy, { recursive: true, force: true });
+});
+
+// #132: the dev layer read compose files from the process's directory, not cwd, missed the
+// canonical compose.yaml/compose.yml names, and ran the removed v1 docker-compose CLI.
+test("resolveLayer: dev runs docker compose up for every compose file name in cwd (#132)", () => {
+  for (const file of ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]) {
+    const root = fixture({ [file]: "" });
+    assert.deepEqual(resolveLayer("go", "dev", root), { cmd: "docker compose up", skip: "" }, file);
+    rmSync(root, { recursive: true, force: true });
+  }
+  const none = fixture({});
+  assert.equal(resolveLayer("go", "dev", none).cmd, "");
+  rmSync(none, { recursive: true, force: true });
+});
+
+// #132: the node verify chain read package.json and the lockfile from the process's directory.
+test("getVerifyChain: node reads scripts and the package manager from cwd (#132)", () => {
+  const root = fixture({ "package.json": JSON.stringify({ scripts: { test: "node --test" } }), "pnpm-lock.yaml": "" });
+  assert.deepEqual(getVerifyChain(root), [{ cmd: "pnpm run test", allowedExitCodes: [0] }]);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("detectPackageManager: lockfiles win, npm is the default", () => {
   const npmRoot = fixture({ "package.json": "{}" });
   assert.equal(detectPackageManager(npmRoot), "npm");
