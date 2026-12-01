@@ -19,6 +19,7 @@ import {
   upgrade,
 } from "../../scripts/harness-upgrade.mjs";
 import { restoreBackup } from "../../scripts/harness-backup.mjs";
+import { adopt } from "../../scripts/create-harness.mjs";
 
 // These tests also run inside adopters (.harness/selftest/ is CORE), where the harness root is the adopter
 // itself: they compare against whatever harness root they run in, never against fixed content.
@@ -628,5 +629,29 @@ test("harness-upgrade: the closing line says to run the full harness self-tests 
     assert.ok(existsSync(path.join(root, ".harness", "selftest", "environment.smoke.mjs")), "the smoke test ships with the self-tests");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// #125: run from an adopter that activated multi-repo, whose scripts/ holds verify-all, the upgrade
+// added verify-all to every target, multi-repo or not.
+test("harness-upgrade: an optional component's files reach only targets that already have them (#125)", () => {
+  const parent = tempDir();
+  const multi = path.join(parent, "multi");
+  const plain = path.join(parent, "plain");
+  const cli = () => spawnSync(process.execPath, [path.join(multi, "scripts", "harness-upgrade.mjs"), plain, "--dry-run"], { encoding: "utf8" });
+  try {
+    adopt(multi, { components: ["multi-repo"] });
+    adopt(plain);
+    const first = cli();
+    assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
+    assert.doesNotMatch(first.stdout, /scripts\/verify-all/);
+
+    write(plain, "scripts/verify-all.mjs", "// an older verify-all\n");
+    const second = cli();
+    assert.equal(second.status, 0, `${second.stdout}${second.stderr}`);
+    assert.match(second.stdout, /update {2}scripts\/verify-all\.mjs/);
+    assert.doesNotMatch(second.stdout, /add {5}scripts\/verify-all\r?$/m);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });

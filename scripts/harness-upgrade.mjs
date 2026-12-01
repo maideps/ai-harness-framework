@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HARNESS_ROOT } from "./create-harness.mjs";
+import { HARNESS_ROOT, optionalComponentFor } from "./create-harness.mjs";
 import { createBackup } from "./harness-backup.mjs";
 
 // Surfaces that ship as-is and must not be edited by adopters — the only
@@ -77,15 +77,16 @@ function fileAction(src, dest) {
 }
 
 // Every file a recursive copy of src into dest would write, as { rel, src, dest, action }.
-// Files the adopter keeps (`keep` templates that already exist) are left out (feat-032).
-function planCopy(src, dest, rel, { keepExisting = () => false } = {}, plan = []) {
+// Files the adopter keeps (`keep` templates that already exist) are left out (feat-032), and so
+// are files `skipMissing` names that the adopter does not have yet (#125).
+function planCopy(src, dest, rel, { keepExisting = () => false, skipMissing = () => false } = {}, plan = []) {
   for (const entry of readdirSync(src, { withFileTypes: true })) {
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
     const relPath = `${rel}/${entry.name}`;
     if (entry.isDirectory()) {
-      planCopy(srcPath, destPath, relPath, { keepExisting }, plan);
-    } else if (!(existsSync(destPath) && keepExisting(destPath))) {
+      planCopy(srcPath, destPath, relPath, { keepExisting, skipMissing }, plan);
+    } else if (existsSync(destPath) ? !keepExisting(destPath) : !skipMissing(relPath)) {
       plan.push({ rel: relPath, src: srcPath, dest: destPath, action: fileAction(srcPath, destPath) });
     }
   }
@@ -385,6 +386,11 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
   report.migrated = planLegacySelfTests(root);
+  // Run from an adopter that activated an optional component (its self-tests, the adoption
+  // matrix), scripts/ holds that component's files (scripts/verify-all). They reach only targets
+  // that already have them, as copyCore keeps them out of a new adopter (D-063, #125).
+  const ours = readJson(path.join(HARNESS_ROOT, ".harness", "manifest.json")) ?? {};
+  const inactiveOptional = (rel) => optionalComponentFor(ours, rel) !== null;
   const plan = [];
   for (const surface of [...MUST_NOT_EDIT_SURFACES, ...skills]) {
     const src = path.join(HARNESS_ROOT, surface);
@@ -392,7 +398,7 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     const rel = surface.replace(/\/$/, "");
     const dest = path.join(root, rel);
     if (surface.endsWith("/")) {
-      planCopy(src, dest, rel, {}, plan);
+      planCopy(src, dest, rel, { skipMissing: inactiveOptional }, plan);
     } else {
       plan.push({ rel, src, dest, action: fileAction(src, dest) });
     }
