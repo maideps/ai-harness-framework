@@ -166,6 +166,13 @@ function hasMypyFiles(cwd) {
   return false;
 }
 
+// Layer and verify commands run through a shell, which is cmd.exe on Windows, and cmd.exe
+// cannot run ./gradlew. The explicit .\ path still works when NoDefaultCurrentDirectoryInExePath
+// stops cmd.exe searching the current directory. On POSIX, sh runs the wrapper even without
+// its exec bit (#114).
+const GRADLE_WRAPPER = process.platform === "win32" ? "gradlew.bat" : "gradlew";
+const GRADLE_TEST = process.platform === "win32" ? ".\\gradlew.bat test" : "sh ./gradlew test";
+
 function readNodeScripts(cwd = ".") {
   try {
     return JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")).scripts ?? {};
@@ -258,7 +265,7 @@ export function resolveLayer(runtime, layer, cwd = ".") {
       const gradle = existsSync(path.join(cwd, "build.gradle")) || existsSync(path.join(cwd, "build.gradle.kts"));
       if (layer === "test") {
         if (maven) return toolAvailable("mvn --version") ? { cmd: "mvn test", skip: "" } : { cmd: "", skip: "maven is not installed" };
-        if (gradle) return existsSync(path.join(cwd, "gradlew")) ? { cmd: "./gradlew test", skip: "" } : { cmd: "", skip: "gradle wrapper (gradlew) is not present" };
+        if (gradle) return existsSync(path.join(cwd, GRADLE_WRAPPER)) ? { cmd: GRADLE_TEST, skip: "" } : { cmd: "", skip: `gradle wrapper (${GRADLE_WRAPPER}) is not present` };
         return { cmd: "", skip: "no jvm build tool detected" };
       }
       return { cmd: "", skip: `no ${layer} step configured` };
@@ -296,12 +303,15 @@ export function resolveQualityPreset(runtime, gate, cwd = ".") {
       return { cmd: script.trim(), metric: { pattern: "all files\\s*\\|\\s*([\\d.]+)" }, skip: "" };
     }
     case "python": {
-      const py = pythonInterpreter();
-      if (!py) return none("python interpreter not found");
-      if (!toolAvailable(`${py} -c "import pytest_cov"`)) return none("pytest-cov is not installed");
+      // Probe and run pytest-cov in the project's environment, like the test layer (#113).
+      const runner = pythonRunner(cwd);
+      if (runner.kind === "global" && !runner.python) return none("python interpreter not found");
+      if (!pythonRunnerAvailable(runner, cwd)) return none(`${runner.kind} is not installed`);
+      const python = runner.kind === "uv" ? "uv run --no-sync python" : runner.python;
+      if (!toolAvailable(`${python} -c "import pytest_cov"`, cwd)) return none("pytest-cov is not installed");
       const source = existsSync(path.join(cwd, "src")) ? "src" : ".";
       return {
-        cmd: `${py} -m pytest -q --cov=${source} --cov-report=term --cov-report=json:${report}.json`,
+        cmd: `${runner.python} -m pytest -q --cov=${source} --cov-report=term --cov-report=json:${report}.json`,
         metric: { file: `${report}.json`, path: "totals.percent_covered" },
         skip: "",
       };
@@ -437,7 +447,7 @@ export function getVerifyChain(cwd = ".") {
     }
     case "go": return [{ cmd: "go test ./...", allowedExitCodes: [0] }];
     case "rust": return [{ cmd: "cargo test", allowedExitCodes: [0] }];
-    case "jvm": return [{ cmd: existsSync("pom.xml") ? "mvn test" : "./gradlew test", allowedExitCodes: [0] }];
+    case "jvm": return [{ cmd: existsSync(path.join(cwd, "pom.xml")) ? "mvn test" : GRADLE_TEST, allowedExitCodes: [0] }];
     case "dotnet": return [{ cmd: "dotnet test", allowedExitCodes: [0] }];
     default: return [];
   }

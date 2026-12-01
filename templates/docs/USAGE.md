@@ -250,7 +250,7 @@ The file is yours: `create-harness` and `harness-upgrade` place the safe default
 - **Upgrades include it.** The hook lives in `scripts/hooks/`, so `harness-upgrade` refreshes it with the other CORE scripts.
 - It checks the working tree, not only the staged changes, so an unstaged violation also blocks the commit.
 - **Pushes to the default branch are refused.** The same install adds a pre-push hook: a push whose target is the remote's default branch (the branch its `HEAD` names; `master` and `main` when the remote has none) is refused, naming the branch and saying to push a feature branch and open a pull request. Run that one push with `HARNESS_ALLOW_DEFAULT_PUSH=1` to let it through; the hook says it did (feat-058, D-068).
-- **Commit-message rules, off until you enable them.** It also adds a commit-msg hook that applies `.harness/commit-rules.json`: `subjectPattern` (a regular expression the first line must match), `maxSubjectLength`, and `forbid` (patterns no line may contain). A refused commit names each rule it broke and the line. Messages git writes for merges and reverts always pass. The file ships with `"enabled": false` and a conventional-commits `subjectPattern` to start from; `npm run lint` rejects a malformed file.
+- **Commit-message rules, off until you enable them.** It also adds a commit-msg hook that applies `.harness/commit-rules.json`: `subjectPattern` (a regular expression the first line must match), `maxSubjectLength`, and `forbid` (patterns no line may contain). A refused commit names each rule it broke and the line. Messages git writes for merges and reverts always pass, and the diff `git commit -v` appends below its scissors line is not part of the message. The file ships with `"enabled": false` and a conventional-commits `subjectPattern` to start from; `npm run lint` rejects a malformed file.
 
 ## Quality Gates (opt-in)
 
@@ -273,7 +273,7 @@ Each gate runs one command, reads one number from it, and fails when the number 
 | Stack | Command | Number read |
 |---|---|---|
 | node | your `coverage` script in `package.json` (c8, vitest, jest, `node --experimental-test-coverage`) | the `All files \| <n>` row |
-| python | `pytest --cov=src` (or `--cov=.`), needs `pytest-cov` | `totals.percent_covered` in the JSON report |
+| python | `pytest --cov=src` (or `--cov=.`) through the same `uv run`, `poetry run` or `.venv` runner as the test layer, needs `pytest-cov` there | `totals.percent_covered` in the JSON report |
 | go | `go test -coverprofile` + `go tool cover -func` | the `total: (statements)` line |
 | rust | `cargo llvm-cov --json --summary-only`, needs `cargo-llvm-cov` | `data.0.totals.lines.percent` |
 
@@ -339,7 +339,7 @@ Three tools read the manifest as the single source of truth (make and npm mirror
 | Tool | Purpose |
 |---|---|
 | `create-harness <dir>` | Generates an adopter repo: CORE as-is, templates placed per their `{from, to}` mapping, runtime surfaces created. Never overwrites existing files. |
-| `harness-upgrade <dir> [--dry-run]` | Applies an upgrade per the D-010 contract: overwrites mustNotEdit CORE only, including the shipped skills named in the manifest's `shippedSkills`; every adopter-owned surface, project skills included, is never overwritten. Creates instance files a newer harness declares when they are missing, and replaces a `.claude/settings.json` that is still the `{}` an older harness wrote (feat-031). Reports each framework-owned file it changes or adds, and how many were already current; `--dry-run` prints that plan without writing anything, backups included (feat-032). |
+| `harness-upgrade <dir> [--dry-run]` | Refuses a directory without `.harness/manifest.json` (one that never adopted the harness, or a typo) and points to `create-harness` (#110). Otherwise applies an upgrade per the D-010 contract: overwrites mustNotEdit CORE only, including the shipped skills named in the manifest's `shippedSkills`; every adopter-owned surface, project skills included, is never overwritten. Creates the instance files a newer harness declares that your manifest did not, when they are missing: one your manifest already declared and you deleted stays deleted, and `LICENSE` is never created (#111). It also replaces a `.claude/settings.json` that is still the `{}` an older harness wrote (feat-031). Reports each framework-owned file it changes or adds, and how many were already current; `--dry-run` prints that plan without writing anything, backups included (feat-032). |
 | `harness-audit [dir]` | Local health report: manifest validity, classification coverage, template placement status, skills structure. Exits non-zero on any failure. |
 
 ```bash
@@ -351,7 +351,7 @@ node scripts/harness-upgrade.mjs my-project
 
 ### Upgrade Backups
 
-`harness-upgrade` snapshots every file it's about to overwrite before touching anything — a safety net independent of git, for a dirty tree or a mustNotEdit file an adopter edited against policy (feat-012). Backups live in `.harness/backups/` (gitignored — a local safety net, not durable evidence):
+`harness-upgrade` snapshots every file it's about to overwrite before touching anything, and records each file it creates so a restore removes it — a safety net independent of git, for a dirty tree or a mustNotEdit file an adopter edited against policy (feat-012). Backups live in `.harness/backups/` (gitignored — a local safety net, not durable evidence):
 
 ```bash
 npm run backup-list                        # every backup: id, pinned?, file count, timestamp

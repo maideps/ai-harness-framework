@@ -176,11 +176,18 @@ export function buildFixture(task, { parent } = {}) {
   const progressDir = path.join(root, "progress");
   const baseline = {
     commit,
+    status: git(root, "status", "--porcelain").output,
     states: featureStates(root),
     features: JSON.parse(readFileSync(listPath, "utf8")).features.map((feature) => feature.id),
     progressFiles: existsSync(progressDir) ? readdirSync(progressDir) : [],
   };
   return { root, baseline };
+}
+
+// Evidence the agent worked in the fixture: a new commit, or a working tree that differs from
+// the one it started with (some tasks start with uncommitted files).
+export function fixtureChanged(root, baseline) {
+  return git(root, "rev-parse", "HEAD").output.trim() !== baseline.commit || git(root, "status", "--porcelain").output !== baseline.status;
 }
 
 export { featureStates, writeFiles };

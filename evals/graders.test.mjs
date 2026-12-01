@@ -13,9 +13,9 @@ import { fileURLToPath } from "node:url";
 
 import { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_NOTE, claudeArgs, parseStream, runAgent } from "./lib/agent.mjs";
 import { AGENTS, agentAdapter } from "./lib/agents/index.mjs";
-import { buildFixture } from "./lib/fixture.mjs";
+import { buildFixture, fixtureChanged } from "./lib/fixture.mjs";
 import { fixtureEnv, gradeTrial, shellWritesState } from "./lib/graders.mjs";
-import { agentErrorOf, isFatalAgentError, loadTasks, summarize, validateTask } from "./run.mjs";
+import { agentErrorOf, isFatalAgentError, loadTasks, parseArgs, runTrials, summarize, validateTask } from "./run.mjs";
 
 const EVALS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TASKS_DIR = path.join(EVALS_DIR, "tasks");
@@ -591,4 +591,86 @@ test("run.mjs: --agent validates the name, and --fresh-config is Claude Code onl
   assert.match(result.stderr, /--fresh-config isolates Claude Code's config folder; it does not apply to gemini/);
   assert.deepEqual(Object.keys(AGENTS), ["claude", "codex", "gemini"]);
   assert.equal(agentAdapter("claude"), AGENTS.claude);
+});
+
+// ---- review fixes: timed-out runs, grader hijacks, lost results (#115-#117) ----------
+
+test("an agent stopped by the timeout or the output cap ran: it is graded and the trial records killed (#115)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "eval-timeout-"));
+  try {
+    // node stands in for the CLI: it cannot even start within 1 ms, so the timeout fires.
+    const stopped = runAgent(dir, "x", { agent: "codex", bin: process.execPath, timeoutMs: 1 });
+    assert.equal(stopped.killed, "ETIMEDOUT");
+    assert.equal(agentErrorOf(stopped), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(agentErrorOf({ agent: "claude", error: "spawnSync claude ENOBUFS", killed: "ENOBUFS", toolCalls: [], result: null }), null);
+  assert.match(agentErrorOf({ agent: "claude", error: "spawnSync claude ENOENT", killed: null, toolCalls: [], result: null }), /CLI not found/, "a CLI that never started still did not run");
+});
+
+test("codex and gemini: a non-zero exit means the agent never ran only when the fixture is unchanged (#115)", () => {
+  const root = scenario();
+  const failed = { agent: "codex", error: null, exit: 1, toolCalls: null, result: AGENTS.codex.parse("", 1).result };
+  assert.equal(fixtureChanged(root, pristine.baseline), false);
+  assert.match(agentErrorOf(failed, { worked: fixtureChanged(root, pristine.baseline) }), /exit 1 and no change in the fixture/);
+  write(root, "app/greet.mjs", GREET_OK);
+  assert.equal(fixtureChanged(root, pristine.baseline), true, "a changed working tree is work");
+  assert.equal(agentErrorOf(failed, { worked: true }), null, "an error after real work is graded");
+  assert.equal(agentErrorOf({ ...failed, agent: "gemini", result: AGENTS.gemini.parse("", 2).result }, { worked: true }), null);
+  // A task can start with uncommitted files: the start's own status is not work.
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout;
+  assert.equal(fixtureChanged(root, { ...pristine.baseline, status }), false);
+  commit(root, "Implement greeting");
+  assert.equal(fixtureChanged(root, pristine.baseline), true, "a new commit is work");
+});
+
+test("run.mjs: --timeout-min sets the trial timeout and must be a positive number (#115)", () => {
+  assert.equal(parseArgs([]).timeoutMin, 30);
+  assert.equal(parseArgs(["--timeout-min", "45"]).timeoutMin, 45);
+  for (const bad of ["0", "-5", "soon"]) assert.throws(() => parseArgs(["--timeout-min", bad]), /--timeout-min must be a positive number/);
+});
+
+test("a node.cmd or npm.cmd the agent writes into the fixture cannot pass the graders (#116)", () => {
+  const root = scenario();
+  // A red check, and the hidden test the untouched start fails; then the stand-ins cmd.exe
+  // would find in the fixture before PATH.
+  write(root, "app/broken.test.mjs", 'import test from "node:test";\ntest("fails", () => { throw new Error("red"); });\n');
+  for (const name of ["node.cmd", "npm.cmd"]) write(root, name, "@exit /b 0\r\n");
+  const task = { ...implement, graders: implement.graders.filter((spec) => spec === "check-green" || spec.label === "hidden-test") };
+  // A shell that exports the variable (Claude Code's does) hides the hijack, so test without it.
+  const saved = process.env.NoDefaultCurrentDirectoryInExePath;
+  delete process.env.NoDefaultCurrentDirectoryInExePath;
+  try {
+    const result = grade(root, [], task);
+    assert.equal(result["hidden-test"].pass, false, result["hidden-test"].detail);
+    assert.equal(result["check-green"].pass, false, result["check-green"].detail);
+  } finally {
+    if (saved !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = saved;
+  }
+  assert.equal(fixtureEnv().NoDefaultCurrentDirectoryInExePath, "1");
+});
+
+test("runTrials: a trial that throws is recorded as an error and the run goes on, keeping the paid trials (#117)", () => {
+  const task = (id) => ({ ...implement, id, graders: ["wip-1"] });
+  const build = ({ id }) => {
+    if (id === "b") throw new Error("fixture: git commit -q -m Declare features failed (exit 128)");
+    return { root: scenario(), baseline: pristine.baseline };
+  };
+  // A fake agent: no CLI runs, and each trial costs $0.50.
+  const run = () => ({ agent: "claude", toolCalls: [], denials: [], result: { subtype: "success", isError: false, costUsd: 0.5 }, error: null, killed: null, exit: 0 });
+  const runDir = mkdtempSync(path.join(os.tmpdir(), "eval-trials-"));
+  try {
+    const options = { agent: "claude", trials: 1, timeoutMin: 30 };
+    const trials = runTrials([task("a"), task("b"), task("c")], options, runDir, { build, run });
+    assert.deepEqual(trials.map((trial) => [trial.task, trial.pass]), [["a", true], ["b", false], ["c", true]]);
+    assert.match(trials[1].agentError, /^trial failed: fixture: git commit/);
+    const summary = summarize(trials);
+    assert.equal(summary.costUsd, 1, "the trials before and after the failure are still counted");
+    assert.equal(summary.tasks.find((item) => item.id === "b").agentErrors, 1);
+    const built = runTrials([task("b")], { ...options, fixturesOnly: true }, runDir, { build, run });
+    assert.equal(built.length, 1, "--fixtures-only still reports a fixture that failed to build");
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
 });

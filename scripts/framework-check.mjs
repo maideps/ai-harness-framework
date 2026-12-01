@@ -787,7 +787,15 @@ function loadFeatures() {
 
 const featureStateDir = ".harness/state";
 
+// A feature id names its state file, so it must be a plain file name whatever the manifest's
+// optional featureIdPattern says: "../x" escaped .harness/state, "a/b" crashed, and on Windows
+// "feat:1" wrote an NTFS alternate data stream git never stores (#103).
+const SAFE_FEATURE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 function featureStatePath(featureId) {
+  if (typeof featureId !== "string" || !SAFE_FEATURE_ID.test(featureId)) {
+    fail(`feature id ${JSON.stringify(featureId)} is not a safe file name: use letters, digits, ".", "_" and "-", starting with a letter or digit`);
+  }
   return path.join(featureStateDir, `${featureId}.json`);
 }
 
@@ -800,7 +808,12 @@ function readFeatureStateFrom(shardPath) {
   if (!existsSync(shardPath)) {
     return { state: "planned", evidence: "" };
   }
-  const shard = JSON.parse(readFileSync(shardPath, "utf8"));
+  let shard;
+  try {
+    shard = JSON.parse(readFileSync(shardPath, "utf8"));
+  } catch {
+    fail(`${shardPath} is not valid JSON — restore it from git (git checkout -- ${shardPath}) or fix it by hand`);
+  }
   return {
     state: getFeatureState(shard) ?? "planned",
     evidence: typeof shard.evidence === "string" ? shard.evidence : "",
@@ -814,7 +827,16 @@ function writeFeatureState(featureId, { state, evidence, clarifications }) {
   mkdirSync(featureStateDir, { recursive: true });
   const kept = clarifications !== undefined ? clarifications : readFeatureState(featureId).clarifications;
   const shard = { state, evidence, ...(kept !== undefined ? { clarifications: kept } : {}) };
-  writeFileSync(featureStatePath(featureId), `${JSON.stringify(shard, null, 2)}${EOL}`, "utf8");
+  writeFileAtomic(featureStatePath(featureId), `${JSON.stringify(shard, null, 2)}${EOL}`);
+}
+
+// Write a whole file or nothing: the content goes to a temporary file beside it, which then
+// replaces the target in one rename. An interrupted in-place write left a truncated state shard
+// or feature_list.json, losing the recorded state and breaking every command that reads it (#104).
+function writeFileAtomic(file, content) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, content, "utf8");
+  renameSync(tmp, file);
 }
 
 // The merged view every runtime consumer uses: declaration fields from
@@ -833,6 +855,7 @@ function ensureFeatureShape() {
     if (!("id" in feature)) {
       fail("feature <unknown> is missing required key id");
     }
+    featureStatePath(feature.id); // fails on an id that is not a safe file name (#103)
     declaredIds.add(feature.id);
     if (!("name" in feature) && !("title" in feature)) {
       fail(`feature ${feature.id} must define name or title`);
@@ -969,6 +992,7 @@ function parseAddFeatureArgs(args) {
 }
 
 function validateFeatureId(featureId) {
+  featureStatePath(featureId); // fails on an id that is not a safe file name (#103)
   if (!existsSync(".harness/manifest.json")) {
     return;
   }
@@ -1041,7 +1065,7 @@ function addFeature(featureId, featureArgs) {
       ...options.layers,
     ],
   });
-  writeFileSync("feature_list.json", `${JSON.stringify(data, null, 2)}${EOL}`, "utf8");
+  writeFileAtomic("feature_list.json", `${JSON.stringify(data, null, 2)}${EOL}`);
   pass(`Added ${featureId} to feature_list.json`);
   refreshProgressDashboard();
 }
@@ -1248,7 +1272,7 @@ function migrateFeatureState() {
     console.log("Nothing to migrate — feature_list.json already declares no inline state.");
     return;
   }
-  writeFileSync("feature_list.json", `${JSON.stringify(data, null, 2)}${EOL}`, "utf8");
+  writeFileAtomic("feature_list.json", `${JSON.stringify(data, null, 2)}${EOL}`);
   pass(`Migrated ${migrated} feature(s) to ${featureStateDir}/`);
 }
 
@@ -1820,12 +1844,13 @@ function runLayer(layer) {
 function warnUntrackedFiles() {
   let untracked = [];
   try {
-    untracked = execSync("git ls-files --others --exclude-standard", {
+    // -z: paths unquoted, so a non-ASCII name is shown as itself, as coverage now sees it (#102).
+    untracked = execSync("git ls-files --others --exclude-standard -z", {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: GIT_MAX_BUFFER,
     })
-      .split(/\r?\n/)
+      .split("\0")
       .filter(Boolean);
   } catch {
     return; // not a git repository — nothing to warn about
@@ -2247,7 +2272,15 @@ function commitMsg(messageFile) {
   if (!messageFile) fail("usage: node scripts/framework-check.mjs commit-msg <message-file>");
   const rules = loadCommitRules();
   if (!rules || !rules.enabled) return;
-  const lines = readFileSync(messageFile, "utf8").split(/\r?\n/).filter((line) => !line.startsWith("#"));
+  // The hook sees the message before git cleans it up. With `git commit -v` (or commit.verbose)
+  // it ends in a scissors line followed by the staged diff, whose lines are code, not message,
+  // so forbid rules matched the code being committed (#107). Cut there, and drop comment lines
+  // in git's own comment character.
+  const configured = gitCapture(["config", "core.commentChar"]);
+  const comment = configured && configured !== "auto" ? configured : "#";
+  const raw = readFileSync(messageFile, "utf8").split(/\r?\n/);
+  const scissors = raw.findIndex((line) => line.startsWith(comment) && / -+ >8 -+$/.test(line));
+  const lines = (scissors === -1 ? raw : raw.slice(0, scissors)).filter((line) => !line.startsWith(comment));
   while (lines.length > 0 && lines[0].trim() === "") lines.shift();
   const subject = lines[0] ?? "";
   if (GIT_GENERATED_SUBJECT.test(subject)) return;
@@ -2870,6 +2903,15 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   console.log(`Feature: ${feature.name}`);
   console.log("");
 
+  // With no layers the loop below never runs and nothing is verified, yet "passing" was recorded (#109).
+  if (!Array.isArray(feature.layers) || feature.layers.length === 0) {
+    console.log(`[FAIL] Feature ${featureId} declares no verification layers — nothing to verify`);
+    console.log("Declare at least one layer for it in feature_list.json (npm run typecheck checks the shape).");
+    console.log("");
+    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
+    process.exit(1);
+  }
+
   const unmet = (feature.dependencies ?? []).filter((dependencyId) => {
     const dependency = features.find((item) => item.id === dependencyId);
     return !dependency || getFeatureState(dependency) !== "passing";
@@ -2925,6 +2967,9 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     process.exit(1);
   }
 
+  // The commit the layers test. Read after them, a commit made meanwhile (by a layer, or from
+  // another terminal) would be named in the evidence though no layer tested it (#106).
+  const headBefore = uncommittedBefore === null ? null : gitCapture(["rev-parse", "HEAD"]);
   const skippedLayers = [];
   const layerResults = [];
   const logDir = verificationLogDir(featureId);
@@ -3019,6 +3064,15 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
       console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
       process.exit(1);
     }
+  }
+
+  const headAfter = uncommittedBefore === null ? null : gitCapture(["rev-parse", "HEAD"]);
+  if (headBefore !== headAfter) {
+    console.log(`[FAIL] HEAD moved from ${headBefore?.slice(0, 7) ?? "nothing"} to ${headAfter?.slice(0, 7) ?? "nothing"} while the layers ran — the evidence would name a commit no layer tested`);
+    console.log("Stop committing while the gate runs (or keep layers from committing), then re-run verify-feature.");
+    console.log("");
+    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
+    process.exit(1);
   }
 
   // A layer that writes files (a formatter, a generated file, a coverage report that is not
@@ -3245,6 +3299,13 @@ function laneWorktreePath(featureId) {
   return path.join(path.dirname(root), `${path.basename(root)}-lane-${featureId}`);
 }
 
+// The harness's directory inside a worktree: the worktree root plus the harness's path in the
+// repository, which is not empty when the harness sits in a subdirectory (a monorepo package).
+// The lane's state shard and .env.lane belong there, not at the worktree root (#105).
+function laneHarnessDir(worktreeDir) {
+  return path.join(worktreeDir, gitCapture(["rev-parse", "--show-prefix"]) ?? "");
+}
+
 // ---- Lanes get their own ports and environment (feat-057, D-067) ----------------------
 // Each lane reserves a block of ports in a registry in the repository's common git directory,
 // which every worktree of the clone shares and which is never committed. The lane's .env.lane
@@ -3381,6 +3442,16 @@ function laneNew(featureId) {
     fail(`feature ${featureId} has unmet dependencies: ${unmet.join(", ")} — complete those first`);
   }
 
+  // The lane is checked out from HEAD, so its committed shards are the lane's starting state:
+  // another feature active there would leave the lane with two active features and fail
+  // WIP=1 inside it (#108).
+  const otherActive = features
+    .filter((item) => item.id !== featureId && readFeatureStateAtRef("HEAD", item.id).state === "active")
+    .map((item) => item.id);
+  if (otherActive.length > 0) {
+    fail(`${otherActive.join(", ")} is active in HEAD's committed state — a lane started here would inherit it and break WIP=1. Finish it (or commit it back to planned) before starting a lane for ${featureId}`);
+  }
+
   const worktreeDir = laneWorktreePath(featureId);
   const addArgs = branchExists(branch)
     ? ["worktree", "add", worktreeDir, branch]
@@ -3391,22 +3462,23 @@ function laneNew(featureId) {
     fail(`git worktree add failed for ${branch}`);
   }
 
-  if (currentState !== "active") {
-    const shardDir = path.join(worktreeDir, featureStateDir);
-    mkdirSync(shardDir, { recursive: true });
-    writeFileSync(
-      path.join(shardDir, `${featureId}.json`),
-      `${JSON.stringify({ state: "active", evidence: feature.evidence }, null, 2)}${EOL}`,
-      "utf8",
-    );
-  }
+  // Always written: the lane starts from HEAD, where the feature may still be planned even when
+  // this checkout's uncommitted shard already says active (#108).
+  const laneDir = laneHarnessDir(worktreeDir);
+  const shardDir = path.join(laneDir, featureStateDir);
+  mkdirSync(shardDir, { recursive: true });
+  writeFileSync(
+    path.join(shardDir, `${featureId}.json`),
+    `${JSON.stringify({ state: "active", evidence: feature.evidence }, null, 2)}${EOL}`,
+    "utf8",
+  );
 
   const port = reserveLanePorts(featureId);
-  writeLaneEnvironment(featureId, worktreeDir, port);
-  copyMainEnvToLane(repoRoot(), worktreeDir);
+  writeLaneEnvironment(featureId, laneDir, port);
+  copyMainEnvToLane(laneHarnessDir(repoRoot()), laneDir);
 
   console.log("");
-  console.log(`Lane ready: ${worktreeDir}`);
+  console.log(`Lane ready: ${laneDir}`);
   console.log(`Branch: ${branch}`);
   console.log(`Ports: ${port}-${port + LANE_PORT_BLOCK - 1} (HARNESS_PORT_BASE in the lane's ${LANE_ENV_FILE})`);
   console.log(`Feature ${featureId} marked active in the lane's ${featureStateDir}/${featureId}.json (uncommitted).`);
@@ -3414,14 +3486,15 @@ function laneNew(featureId) {
 }
 
 function readFeatureStateAt(worktreePath, featureId) {
-  return readFeatureStateFrom(path.join(worktreePath, featureStatePath(featureId)));
+  return readFeatureStateFrom(path.join(laneHarnessDir(worktreePath), featureStatePath(featureId)));
 }
 
 function readFeatureStateAtRef(branch, featureId) {
   // git object pathspecs are always forward-slash, regardless of host OS —
   // featureStatePath() uses path.join (backslashes on Windows), so build the
-  // pathspec directly instead of reusing it here.
-  const content = gitCapture(["show", `${branch}:${featureStateDir}/${featureId}.json`]);
+  // pathspec directly instead of reusing it here. "./" makes it relative to this
+  // directory rather than the repository root, for a harness in a subdirectory (#105).
+  const content = gitCapture(["show", `${branch}:./${featureStateDir}/${featureId}.json`]);
   if (!content) {
     return { state: "planned", evidence: "" };
   }

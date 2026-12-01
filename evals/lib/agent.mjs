@@ -161,6 +161,9 @@ export function runAgent(root, prompt, { agent = "claude", bin, model, maxTurns 
       ...parsed,
       exit: run.error ? null : run.status,
       error: run.error ? run.error.message : null,
+      // The run started and was stopped by the timeout or the output cap: the agent may have
+      // worked for the whole trial, so it is graded, not reported as never run (#115).
+      killed: ["ETIMEDOUT", "ENOBUFS"].includes(run.error?.code) ? run.error.code : null,
       stderr: (run.stderr ?? "").slice(-4000),
       wallMs: Date.now() - started,
     };

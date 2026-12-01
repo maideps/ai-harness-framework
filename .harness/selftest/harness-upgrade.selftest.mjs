@@ -18,6 +18,7 @@ import {
   planLegacySelfTests,
   upgrade,
 } from "../../scripts/harness-upgrade.mjs";
+import { restoreBackup } from "../../scripts/harness-backup.mjs";
 
 // These tests also run inside adopters (.harness/selftest/ is CORE), where the harness root is the adopter
 // itself: they compare against whatever harness root they run in, never against fixed content.
@@ -157,6 +158,36 @@ test("harness-upgrade: creates missing instance files from templates, never over
   }
 });
 
+// #111: a missing instance file the adopter's manifest already declared was deleted on purpose.
+test("harness-upgrade: creates only instance files new since the adopter's manifest, never LICENSE, and restore removes them (#111)", () => {
+  const ours = JSON.parse(harnessFile(".harness/manifest.json"));
+  const root = adopter(); // no LICENSE, and its manifest does not declare one
+  const manifestPath = path.join(root, ".harness/manifest.json");
+  const theirs = JSON.parse(readFileSync(manifestPath, "utf8"));
+  theirs.instance = ["README.md", "docs/OBSERVABILITY.md"];
+  theirs.templates = [{ from: "templates/nvmrc", to: ".nvmrc" }];
+  writeFileSync(manifestPath, `${JSON.stringify(theirs, null, 2)}\n`);
+  try {
+    const report = upgrade(root);
+    for (const file of ["LICENSE", ".nvmrc", "docs/OBSERVABILITY.md"]) {
+      assert.ok(!report.created.includes(file), JSON.stringify(report.created));
+      assert.ok(!existsSync(path.join(root, file)), `${file} must stay deleted`);
+    }
+    if (ours.instance.includes(".gitattributes") && ours.templates.some((entry) => entry.to === ".gitattributes")) {
+      assert.ok(report.created.includes(".gitattributes"), "a file new since the adopter's manifest is still created");
+    }
+    assert.ok(report.created.length > 0, JSON.stringify(report.created));
+    const backup = JSON.parse(readFileSync(path.join(root, ".harness", "backups", report.backup.id, "manifest.json"), "utf8"));
+    for (const file of report.created) {
+      assert.ok(backup.files.some((entry) => entry.path === file && entry.existed === false), `${file} is not in the backup as absent`);
+    }
+    restoreBackup(root, report.backup.id);
+    for (const file of report.created) assert.ok(!existsSync(path.join(root, file)), `restore left ${file} in place`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- feat-032 (D-043): --dry-run plans the upgrade and writes nothing -----
 
 // Every file under root with its content, so a test can prove nothing changed.
@@ -237,6 +268,30 @@ test("harness-upgrade CLI: --dry-run prints the plan and writes nothing; an unkn
     assert.deepEqual(snapshotTree(root), before);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: refuses a directory that does not exist or never adopted the harness, and writes nothing (#110)", () => {
+  const parent = tempDir();
+  const cli = (args) => spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), ...args], { encoding: "utf8" });
+  try {
+    const typo = path.join(parent, "typo-dir");
+    const missing = cli([typo]);
+    assert.equal(missing.status, 1, missing.stdout);
+    assert.match(missing.stderr, /does not exist\. Adopt a project first with: node scripts\/create-harness\.mjs/);
+    assert.ok(!existsSync(typo), "a typo must not become a directory full of framework files");
+
+    const project = path.join(parent, "project");
+    write(project, "AGENTS.md", "# Our own agent rules\n");
+    for (const args of [[project], [project, "--dry-run"]]) {
+      const result = cli(args);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /has no \.harness\/manifest\.json, so it never adopted the harness\. Adopt a project first with: node scripts\/create-harness\.mjs/);
+    }
+    assert.deepEqual(snapshotTree(project), { "AGENTS.md": "# Our own agent rules\n" });
+    assert.throws(() => upgrade(project), /never adopted the harness/);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });
 

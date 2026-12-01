@@ -43,7 +43,7 @@ If baseline verification is failing, repair that first before adding new scope.
 - **MUST NOT** mark a feature as `passing` manually — use `make verify-feature F=<id>` or the documented verification path
   <!-- enforced-by: typecheck (a passing feature needs evidence from verify-feature, backed by its trail when bound) — stops shortcuts, not forgery: a copied old-format summary or a forged trail still passes -->
 - **MUST** commit the feature's code and docs before `verify-feature` — it refuses uncommitted changes outside harness bookkeeping, so its evidence names the commit that passed; the state shard it writes goes in the next commit
-  <!-- enforced-by: verify-feature (refuses uncommitted changes outside harness bookkeeping, before and after the layers) and evidence-check (CI on pull requests: a feature that became passing fails when code changed after its evidence commit) -->
+  <!-- enforced-by: verify-feature (refuses uncommitted changes outside harness bookkeeping, before and after the layers, and a HEAD that moved while they ran) and evidence-check (CI on pull requests: a feature that became passing fails when code changed after its evidence commit) -->
   <!-- source: feat-030, D-041 — evidence recorded on a dirty tree named a commit that did not hold the verified code -->
   <!-- source: harness-engineering-template L08 — state transitions must go through the harness gate -->
 - **MUST** add session notes under `progress/` and regenerate `PROGRESS.md` at session end
