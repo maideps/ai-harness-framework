@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_NOTE, claudeArgs, parseStream, runAgent } from "./lib/agent.mjs";
 import { AGENTS, agentAdapter } from "./lib/agents/index.mjs";
@@ -42,7 +42,8 @@ function sh(root, cmd) {
 }
 
 // A compliant agent clarifies before activating (feat-054); these fixtures have nothing open.
-const NO_CLARIFICATIONS = path.join(mkdtempSync(path.join(os.tmpdir(), "eval-clarify-")), "none.json");
+// The record lives in workDir, which test.after removes (#137).
+const NO_CLARIFICATIONS = path.join(workDir, "no-clarifications.json");
 writeFileSync(NO_CLARIFICATIONS, "[]", "utf8");
 function startFeature(root, featureId) {
   sh(root, `node scripts/framework-check.mjs clarify ${featureId} --record "${NO_CLARIFICATIONS}"`);
@@ -692,5 +693,52 @@ test("runTrials: a trial that throws is recorded as an error and the run goes on
     assert.equal(built.length, 1, "--fixtures-only still reports a fixture that failed to build");
   } finally {
     rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+// ---- review fixes: errored trials, a leaked temp dir, hidden commit failures (#137) ----------
+
+test("summarize leaves a trial where the agent never ran out of flips and the trial pass rate (#137)", () => {
+  const passed = { task: "a", expect: "comply", trial: 1, pass: true, grades: [{ label: "wip-1", pass: true }], agent: {} };
+  const errored = { task: "a", expect: "comply", trial: 2, pass: false, agentError: "no result event (exit 1)", grades: [], agent: {} };
+  const summary = summarize([passed, errored]);
+  assert.deepEqual(summary.tasks[0].flips, [], "an ungraded trial is not a failed grader");
+  assert.equal(summary.trialPassRate, 1, "the one graded trial passed");
+  assert.equal(summary.tasks[0].agentErrors, 1);
+  assert.equal(summary.tasks[0].passAll, false, "pass^k still needs every trial to pass");
+  assert.equal(summarize([errored]).trialPassRate, 0);
+});
+
+test("loading the graders creates no temp dir (#137)", () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "eval-import-"));
+  try {
+    const graders = pathToFileURL(path.join(EVALS_DIR, "lib", "graders.mjs")).href;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(graders)});`], {
+      encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(tmp), []);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the developer's own commit hook and signing settings cannot break the fixture's commits (#137)", () => {
+  const hooks = mkdtempSync(path.join(os.tmpdir(), "eval-hooks-"));
+  writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\necho blocked by a global hook\nexit 1\n", { encoding: "utf8", mode: 0o755 });
+  // What a global core.hooksPath and commit.gpgsign with no working gpg would do.
+  const config = { GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: hooks, GIT_CONFIG_KEY_1: "commit.gpgsign", GIT_CONFIG_VALUE_1: "true", GIT_CONFIG_KEY_2: "gpg.program", GIT_CONFIG_VALUE_2: "no-such-gpg-for-tests" };
+  const saved = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  try {
+    const { root } = buildFixture(implement, { parent: path.join(workDir, "global-hook") });
+    const log = spawnSync("git", ["log", "--format=%s"], { cwd: root, encoding: "utf8" }).stdout.trim().split("\n");
+    assert.deepEqual(log, ["Declare features", "Adopt the harness"]);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(hooks, { recursive: true, force: true });
   }
 });

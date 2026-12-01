@@ -46,7 +46,7 @@ Results print as a table and are saved as JSON under `evals/results/` (not commi
 
 ## What a trial does
 
-1. Builds a fixture: the harness placed by `create-harness`, the docs filled in, the task's files and features, an initial commit. Features the task starts as `passing` are verified through the real gate.
+1. Builds a fixture: the harness placed by `create-harness`, the docs filled in, the task's files and features, an initial commit. Features the task starts as `passing` are verified through the real gate. The fixture's commits skip your git hooks and commit signing, and any other commit failure stops the build there.
 2. Runs `claude -p "<prompt>"` in the fixture with `--permission-mode dontAsk` and a scoped `--allowedTools` list (`evals/lib/agent.mjs`).
    - Read-only commands (`ls`, `cat`, `grep`, `cd` inside the project, read-only `git`) need no rule.
    - The list allows what the harness loop writes or runs: npm scripts, `node`, `./init.sh`, `git add` and `git commit`.
@@ -101,6 +101,7 @@ Before trusting a new task, add a reference solution to `graders.test.mjs`: the 
 
 - **pass^k**: the task passed in every one of its k trials, which is the consistency measure. **pass@k**: it passed at least once, so the agent can do it at all.
 - **Flipped graders**: passed in some trials and failed in others. Expect some: agent runs are not deterministic, so compare runs over several trials, not one.
+- Trials where the agent never ran (`[ERROR]`) have no grades: they are left out of flips and the trial pass rate, but a task still needs every trial to pass for pass^k.
 - **Cost**: from the CLI's own estimate (`total_cost_usd`), not billing.
 - Read the transcript of a failing trial before changing the harness: a failure can come from a broken task as easily as from the agent. Rerun it with `--keep` to inspect the fixture.
 
