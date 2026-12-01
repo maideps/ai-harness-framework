@@ -1585,11 +1585,9 @@ function ensureManifest() {
   // INSTANCE and TEMPLATES is an error.
   let tracked = [];
   try {
-    tracked = execSync("git ls-files", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-      .split(/\r?\n/)
-      .filter(Boolean);
-  } catch {
-    // not a git repository — coverage cannot be checked
+    tracked = listTrackedFiles() ?? []; // null: not a git repository — coverage cannot be checked
+  } catch (err) {
+    fail(err.message);
   }
   if (tracked.length > 0) {
     const category = (file) => {
@@ -1823,6 +1821,7 @@ function warnUntrackedFiles() {
     untracked = execSync("git ls-files --others --exclude-standard", {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: GIT_MAX_BUFFER,
     })
       .split(/\r?\n/)
       .filter(Boolean);
@@ -1887,11 +1886,22 @@ function checkArch() {
       }
       continue;
     }
+    // A command rule passes only when its check exits 0 AND its output matches expect (#93):
+    // output alone let a failing check pass when its FAIL message contained "PASS", and a
+    // missing expect compiled to a regex that matches everything.
+    if (typeof rule.check !== "string" || !rule.check.trim() || typeof rule.expect !== "string" || !rule.expect) {
+      console.log(`  [FAIL] rule ${rule.id}: a command rule needs a non-empty check and expect`);
+      console.log("");
+      passing = false;
+      continue;
+    }
     let output = "";
+    let exitCode = 0;
     try {
       output = execSync(rule.check, { encoding: "utf8", shell: true });
     } catch (err) {
       output = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+      exitCode = err.status ?? 1;
     }
 
     let matched = false;
@@ -1901,7 +1911,13 @@ function checkArch() {
       fail(`rule ${rule.id} has an invalid expect pattern: ${rule.expect}`);
     }
 
-    if (matched) {
+    if (exitCode !== 0) {
+      console.log(`  [FAIL] ${rule.what} (check exited ${exitCode})`);
+      console.log(`  Why: ${rule.why}`);
+      console.log(`  Fix: ${rule.fix}`);
+      console.log("");
+      passing = false;
+    } else if (matched) {
       console.log("  [PASS]");
     } else {
       console.log(`  [FAIL] ${rule.what}`);
@@ -1935,14 +1951,19 @@ function findForbiddenPattern(rule) {
   const globList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string" && item);
   if (!globList(rule.paths) || rule.paths.length === 0) return { error: "a forbid rule needs a non-empty paths list of globs" };
   if (rule.allow !== undefined && !globList(rule.allow)) return { error: "allow must be a list of globs" };
-  const listed = spawnSync("git", ["ls-files", "-z"], { encoding: "utf8" });
+  let tracked;
+  try {
+    tracked = listTrackedFiles();
+  } catch (err) {
+    return { error: err.message };
+  }
   // Like arch-005's classification coverage, the search needs git's index; a project that is
   // not a repository yet (a fresh adopter) reports SKIP instead of failing.
-  if (listed.error || (listed.status ?? 1) !== 0) return { skip: "not a git repository — forbid rules search tracked files" };
+  if (tracked === null) return { skip: "not a git repository — forbid rules search tracked files" };
   const included = rule.paths.map(globToRegExp);
   const allowed = (rule.allow ?? []).map(globToRegExp);
   const hits = [];
-  for (const file of listed.stdout.split("\0").filter(Boolean).sort()) {
+  for (const file of tracked.sort()) {
     if (!included.some((glob) => glob.test(file)) || allowed.some((glob) => glob.test(file))) continue;
     let text;
     try {
@@ -2908,6 +2929,21 @@ function isGitRepo() {
   }
 }
 
+// Git's file lists outgrow the 1 MiB child-output default in large repositories, and the
+// overflow (ENOBUFS) used to read as "not a git repository", so checks passed unchecked (#94).
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
+// Tracked paths, unquoted (-z), or null outside a git repository. Any other failure throws:
+// a listing that could not be read must never look like an empty one.
+function listTrackedFiles() {
+  if (!isGitRepo()) return null;
+  const listed = spawnSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
+  if (listed.error || (listed.status ?? 1) !== 0) {
+    throw new Error(`git ls-files failed: ${listed.error?.message ?? (listed.stderr ?? "").trim()}`);
+  }
+  return listed.stdout.split("\0").filter(Boolean);
+}
+
 // ---- Worktree lanes (feat-010, D-017) -----------------------------------
 // A lane is a sibling git worktree checked out on branch `lane/<feature-id>`.
 // Git's own branch-checkout exclusivity — a branch can only be checked out
@@ -2916,7 +2952,7 @@ function isGitRepo() {
 // so worktree paths containing spaces are never reinterpreted.
 
 function gitCapture(args) {
-  const result = spawnSync("git", args, { encoding: "utf8" });
+  const result = spawnSync("git", args, { encoding: "utf8", maxBuffer: GIT_MAX_BUFFER });
   if (result.error || (result.status ?? 1) !== 0) {
     return null;
   }

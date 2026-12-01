@@ -119,13 +119,13 @@ make check-arch     # or: npm run check-arch
 Each rule in `arch-rules.json` must include:
 - `id` — unique rule identifier
 - `description` — what the rule checks
-- `check` — the verification command or pattern
-- `expect` — expected result
+- `check` — the verification command
+- `expect` — a regex the command's output must match; the rule passes only when the command also exits 0, and a rule without a non-empty `check` and `expect` fails
 - `what` — human-readable description of the violation
 - `why` — why this rule exists
 - `fix` — actionable fix instructions
 
-A rule with `"kind": "forbid"` (feat-041, D-052) replaces `check` and `expect` with `pattern` (a regex tested per line), `paths` (globs) and optional `allow` (globs): `check-arch` searches the tracked files those globs select, inside the runner with no shell or dependency, and fails listing every match as `file:line: text` before the what/why/fix. Outside a git repository it reports SKIP, like the classification coverage of arch-005. docs/USAGE.md has an example.
+A rule with `"kind": "forbid"` (feat-041, D-052) replaces `check` and `expect` with `pattern` (a regex tested per line), `paths` (globs) and optional `allow` (globs): `check-arch` searches the tracked files those globs select, inside the runner with no shell or dependency, and fails listing every match as `file:line: text` before the what/why/fix. Outside a git repository it reports SKIP, like the classification coverage of arch-005; any other failure to list the tracked files fails the rule. docs/USAGE.md has an example.
 
 Bootstrap-time rules currently verify:
 

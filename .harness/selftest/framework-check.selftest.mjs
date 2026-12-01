@@ -746,6 +746,50 @@ test("check-arch: fails on an invalid expect regex", () => {
   }
 });
 
+// #93: the exit code decides first; output that happens to contain the expect text no longer
+// turns a failing check into a pass.
+test("check-arch: fails a rule whose check exits non-zero even when its output matches expect (#93)", () => {
+  const root = archRulesFixture([
+    {
+      id: "arch-fixture-004",
+      description: "fixture rule whose check fails while naming a PASS-like file",
+      check: `${NODE} -e "console.log('FAIL: unclassified PASSWORDS.txt'); process.exit(1)"`,
+      expect: "PASS",
+      what: "the check failed",
+      why: "fixture",
+      fix: "fixture",
+    },
+  ]);
+  try {
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /\[FAIL\] the check failed \(check exited 1\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("check-arch: fails a command rule with no expect instead of matching everything (#93)", () => {
+  const root = archRulesFixture([
+    {
+      id: "arch-fixture-005",
+      description: "fixture rule with a misspelled expect key",
+      check: `${NODE} -e "console.log('OK')"`,
+      expected: "OK",
+      what: "fixture",
+      why: "fixture",
+      fix: "fixture",
+    },
+  ]);
+  try {
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /arch-fixture-005: a command rule needs a non-empty check and expect/);
+  } finally {
+    cleanup(root);
+  }
+});
+
 // ---- check-arch "forbid" rules (feat-041) ----------------------------------
 
 function forbidRule(overrides = {}) {
@@ -816,6 +860,26 @@ test("check-arch forbid: never reports allowed or untracked paths (feat-041)", (
     const result = run(root, "check-arch");
     assert.equal(result.exit, 0, result.output);
     assert.doesNotMatch(result.stdout, /forbidden match/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+// #94: a tracked-file list larger than the 1 MiB child-output default overflowed, and the
+// overflow read as "not a git repository", so every forbid rule reported SKIP and passed.
+// The padding entries live only in the index (one shared empty blob), which keeps this fast.
+test("check-arch forbid: still searches when git's file list exceeds 1 MiB (#94)", () => {
+  const root = forbidFixture([forbidRule()], { "src/a.js": "legacyCall(1);\n" });
+  try {
+    const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: "", encoding: "utf8" }).stdout.trim();
+    const name = "p".repeat(180);
+    const entries = Array.from({ length: 7000 }, (_, i) => `100644 ${blob}\tpad/${i}-${name}\n`).join("");
+    const added = spawnSync("git", ["update-index", "--index-info"], { cwd: root, input: entries, encoding: "utf8" });
+    assert.equal(added.status, 0, added.stderr);
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /src\/a\.js:1: legacyCall\(1\);/);
+    assert.doesNotMatch(result.stdout, /not a git repository/);
   } finally {
     cleanup(root);
   }
