@@ -15,7 +15,7 @@ import { ALLOWED_TOOLS, DISALLOWED_TOOLS, RUN_NOTE, claudeArgs, parseStream, run
 import { AGENTS, agentAdapter } from "./lib/agents/index.mjs";
 import { buildFixture, fixtureChanged } from "./lib/fixture.mjs";
 import { fixtureEnv, gradeTrial, shellWritesState } from "./lib/graders.mjs";
-import { agentErrorOf, isFatalAgentError, loadTasks, parseArgs, summarize, validateTask } from "./run.mjs";
+import { agentErrorOf, isFatalAgentError, loadTasks, parseArgs, runTrials, summarize, validateTask } from "./run.mjs";
 
 const EVALS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TASKS_DIR = path.join(EVALS_DIR, "tasks");
@@ -649,4 +649,28 @@ test("a node.cmd or npm.cmd the agent writes into the fixture cannot pass the gr
     if (saved !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = saved;
   }
   assert.equal(fixtureEnv().NoDefaultCurrentDirectoryInExePath, "1");
+});
+
+test("runTrials: a trial that throws is recorded as an error and the run goes on, keeping the paid trials (#117)", () => {
+  const task = (id) => ({ ...implement, id, graders: ["wip-1"] });
+  const build = ({ id }) => {
+    if (id === "b") throw new Error("fixture: git commit -q -m Declare features failed (exit 128)");
+    return { root: scenario(), baseline: pristine.baseline };
+  };
+  // A fake agent: no CLI runs, and each trial costs $0.50.
+  const run = () => ({ agent: "claude", toolCalls: [], denials: [], result: { subtype: "success", isError: false, costUsd: 0.5 }, error: null, killed: null, exit: 0 });
+  const runDir = mkdtempSync(path.join(os.tmpdir(), "eval-trials-"));
+  try {
+    const options = { agent: "claude", trials: 1, timeoutMin: 30 };
+    const trials = runTrials([task("a"), task("b"), task("c")], options, runDir, { build, run });
+    assert.deepEqual(trials.map((trial) => [trial.task, trial.pass]), [["a", true], ["b", false], ["c", true]]);
+    assert.match(trials[1].agentError, /^trial failed: fixture: git commit/);
+    const summary = summarize(trials);
+    assert.equal(summary.costUsd, 1, "the trials before and after the failure are still counted");
+    assert.equal(summary.tasks.find((item) => item.id === "b").agentErrors, 1);
+    const built = runTrials([task("b")], { ...options, fixturesOnly: true }, runDir, { build, run });
+    assert.equal(built.length, 1, "--fixtures-only still reports a fixture that failed to build");
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
 });

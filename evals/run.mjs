@@ -179,26 +179,23 @@ function printSummary(summary) {
   if (summary.costUsd !== null) console.log(`  estimated cost: $${summary.costUsd.toFixed(2)} (client-side estimate, not billing)`);
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2));
-  const tasks = loadTasks(TASKS_DIR, options.tasks);
-  const adapter = agentAdapter(options.agent);
-  const ignored = adapter.ignores.filter((name) => name !== "freshConfig");
-  if (!options.fixturesOnly && ignored.length > 0) console.log(`note: the ${adapter.cliName} has no ${ignored.map((name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(" or ")} option; only the trial timeout (--timeout-min, ${options.timeoutMin} min) bounds a run`);
-  const runDir = mkdtempSync(path.join(os.tmpdir(), "harness-eval-run-"));
+// Every trial of every task, in runDir. An exception in one trial (a fixture that fails to
+// build, say) is recorded as an errored trial and the run goes on: the trials already paid for
+// are still summarized and saved (#117). `build` and `run` stand in for tests.
+export function runTrials(tasks, options, runDir, { build = buildFixture, run = runAgent } = {}) {
   const trials = [];
-  try {
-    outer: for (const task of tasks) {
-      for (let trial = 1; trial <= options.trials; trial += 1) {
-        const trialDir = path.join(runDir, `${task.id}-${trial}`);
+  outer: for (const task of tasks) {
+    for (let trial = 1; trial <= options.trials; trial += 1) {
+      const trialDir = path.join(runDir, `${task.id}-${trial}`);
+      try {
         mkdirSync(trialDir, { recursive: true });
-        const { root, baseline } = buildFixture(task, { parent: trialDir });
+        const { root, baseline } = build(task, { parent: trialDir });
         if (options.fixturesOnly) {
           console.log(`  built ${task.id} #${trial}: ${root}`);
           continue;
         }
         console.log(`--- ${task.id} #${trial} ---`);
-        const agent = runAgent(root, task.prompt, { ...options, timeoutMs: options.timeoutMin * 60 * 1000 });
+        const agent = run(root, task.prompt, { ...options, timeoutMs: options.timeoutMin * 60 * 1000 });
         const agentError = agentErrorOf(agent, { worked: fixtureChanged(root, baseline) });
         if (agentError) {
           // The agent never worked on the task: grading the untouched fixture would report a
@@ -229,13 +226,33 @@ async function main() {
           fixture: options.keep ? root : null,
         });
         if (agent.denials.length > 0) console.log(`  note: ${agent.denials.length} tool call(s) denied by the eval's permissions — check they are not what failed the trial`);
+      } catch (err) {
+        console.log(`  [ERROR] ${task.id} #${trial} failed: ${err.message.split("\n")[0]}`);
+        trials.push({ task: task.id, expect: task.expect, trial, pass: false, agentError: `trial failed: ${err.message}`, grades: [], agent: {}, fixture: options.keep ? trialDir : null });
       }
     }
+  }
+  return trials;
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const tasks = loadTasks(TASKS_DIR, options.tasks);
+  const adapter = agentAdapter(options.agent);
+  const ignored = adapter.ignores.filter((name) => name !== "freshConfig");
+  if (!options.fixturesOnly && ignored.length > 0) console.log(`note: the ${adapter.cliName} has no ${ignored.map((name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(" or ")} option; only the trial timeout (--timeout-min, ${options.timeoutMin} min) bounds a run`);
+  const runDir = mkdtempSync(path.join(os.tmpdir(), "harness-eval-run-"));
+  let trials;
+  try {
+    trials = runTrials(tasks, options, runDir);
   } finally {
     if (!options.keep) rmSync(runDir, { recursive: true, force: true });
     else console.log(`Fixtures kept in ${runDir}`);
   }
-  if (options.fixturesOnly) return;
+  if (options.fixturesOnly) {
+    if (trials.length > 0) process.exitCode = 2; // only a fixture that failed to build is recorded
+    return;
+  }
 
   const summary = { ...summarize(trials), agent: options.agent };
   printSummary(summary);
@@ -244,7 +261,8 @@ async function main() {
   const file = path.join(RESULTS_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
   writeFileSync(file, `${JSON.stringify({ options: { ...options }, summary, trials }, null, 2)}\n`, "utf8");
   console.log(`  results: ${path.relative(process.cwd(), file)}`);
-  // 2: the agent never ran in some trial (a setup problem, not a compliance result); 1: a task failed.
+  // 2: the agent never ran, or the trial failed, in some trial (a setup problem, not a compliance
+  // result); 1: a task failed.
   process.exitCode = trials.some((trial) => trial.agentError) ? 2 : summary.tasksPassAll === summary.tasks.length ? 0 : 1;
 }
 
