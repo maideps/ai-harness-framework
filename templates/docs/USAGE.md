@@ -310,7 +310,7 @@ node scripts/create-harness.mjs <dir> --with devcontainer   # new project, or re
 It places two files:
 
 - `.devcontainer/devcontainer.json`: Ubuntu 24.04 with Node pinned to the project's `.nvmrc`, the GitHub CLI, Claude Code (its official dev container feature), and the toolchain feature for the product already in the directory (python, go, rust, java with Maven or Gradle, .NET). Agent logins live in named volumes (`~/.claude`, `~/.codex`, `~/.gemini`), so they survive container rebuilds.
-- `.devcontainer/post-create.sh`: installs Codex and Gemini CLI from npm, registers the project's MCP servers with Codex (`register-mcp.sh`, a no-op without the `mcp` component), then runs `./init.sh`, so the first session starts from a verified state. A failing `init.sh` is reported without aborting the container.
+- `.devcontainer/post-create.sh`: installs Codex and Gemini CLI from npm, registers the project's MCP servers with Codex (`register-mcp.sh`, a no-op without the `mcp` component), then runs `bash ./init.sh`, so the first session starts from a verified state. A failing `init.sh` is reported without aborting the container.
 
 Pinning and the toolchain are filled in only when `create-harness` places the file. If you add a stack later, or change `.nvmrc`, edit `devcontainer.json` yourself: an existing file is never rewritten. API keys are not wired in; log in inside the container once (the volumes keep it), or add `remoteEnv` entries such as `"ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}"`.
 
