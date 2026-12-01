@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -420,6 +420,40 @@ test("create-harness: a new project ignores .env and .env.*, not .env.example; a
     assert.equal(readFileSync(path.join(existing, ".gitignore"), "utf8"), "dist/\n", "create-harness never overwrites a .gitignore");
   } finally {
     cleanup(existing);
+  }
+});
+
+const cli = (cwd, ...args) =>
+  spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "create-harness.mjs"), ...args], { cwd, encoding: "utf8" });
+
+// #128: every argument but --with was the target, so --help scaffolded into ./--help.
+test("create-harness CLI: --help and -h print usage; unknown options and a --with without a name fail, creating nothing (#128)", () => {
+  const cwd = fixture("cli-args");
+  try {
+    for (const flag of ["--help", "-h"]) {
+      const result = cli(cwd, flag);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /usage: node scripts\/create-harness\.mjs <target-dir>/);
+    }
+    for (const args of [["--bogus", "mydir"], ["mydir", "--with"], ["--with=", "mydir"], ["mydir", "--with", "--dry-run"]]) {
+      const result = cli(cwd, ...args);
+      assert.equal(result.status, 1, `${args.join(" ")}: ${result.stdout}`);
+      assert.deepEqual(readdirSync(cwd), [], args.join(" "));
+    }
+  } finally {
+    cleanup(cwd);
+  }
+});
+
+test("create-harness CLI: --with=<component> activates the component and keeps the target (#128)", () => {
+  const cwd = fixture("cli-with-equals");
+  try {
+    const result = cli(cwd, "--with=mcp", "mydir");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(cwd), ["mydir"]);
+    assert.ok(existsSync(path.join(cwd, "mydir", ".mcp.json")));
+  } finally {
+    cleanup(cwd);
   }
 });
 

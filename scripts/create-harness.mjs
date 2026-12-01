@@ -6,8 +6,9 @@
 // instance surfaces are created. Never overwrites existing files — adoption is
 // idempotent by construction (the lidr-style never-overwrite rule).
 //
-//   node scripts/create-harness.mjs <target-dir>
+//   node scripts/create-harness.mjs <target-dir> [--with <component>]...
 //   npx create-harness <target-dir>          (after publish)
+//   node scripts/create-harness.mjs --help
 
 import {
   copyFileSync,
@@ -249,23 +250,38 @@ export function adopt(root, { skipExisting = false, components = [] } = {}) {
   return { core, templates };
 }
 
+const USAGE = "usage: node scripts/create-harness.mjs <target-dir> [--with <component>|--with=<component>]...";
+
+// Only --with, --with=<name> and --help/-h are options; any other "-" argument is refused
+// rather than taken as the target directory (#128).
 function main() {
   const args = process.argv.slice(2);
   const components = [];
   const positional = [];
+  const fail = (message) => {
+    console.error(message);
+    console.error(USAGE);
+    process.exit(1);
+  };
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--with") {
-      i += 1;
-      if (args[i]) components.push(args[i]);
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(USAGE);
+      console.log(`  optional components: ${optionalComponentNames().join(", ") || "none"}`);
+      return;
+    }
+    if (arg === "--with" || arg.startsWith("--with=")) {
+      const name = arg === "--with" ? args[(i += 1)] : arg.slice("--with=".length);
+      if (!name || name.startsWith("-")) fail("--with needs a component name");
+      components.push(name);
+    } else if (arg.startsWith("-")) {
+      fail(`unknown option ${arg}`);
     } else {
-      positional.push(args[i]);
+      positional.push(arg);
     }
   }
   const target = positional[0];
-  if (!target) {
-    console.error("usage: node scripts/create-harness.mjs <target-dir> [--with <component>]...");
-    process.exit(1);
-  }
+  if (!target) fail("missing <target-dir>");
   const known = optionalComponentNames();
   for (const name of components) {
     if (!known.includes(name)) {
