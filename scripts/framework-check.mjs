@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, readdirSync, renameSync, chmodSync, copyFileSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, chmodSync, copyFileSync, rmSync } from "node:fs";
 import { execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderHarnessDocs } from "./harness-docs.mjs";
@@ -340,6 +341,7 @@ function sessionBrief() {
     const counts = {};
     for (const feature of features) counts[stateOf(feature)] = (counts[stateOf(feature)] ?? 0) + 1;
     lines.push(`Features: ${features.length} (${Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(", ")})`);
+    lines.push(autonomyLine());
 
     const active = features.filter((feature) => stateOf(feature) === "active");
     if (active.length === 0) lines.push("Active: none");
@@ -2027,6 +2029,128 @@ function preCommit() {
   console.log("[pre-commit] lint and architecture rules pass (the full npm run check is still yours to run)");
 }
 
+// ---- Autonomy policy and npm run pr (feat-065, D-074) ---------------------------------
+// .harness/autonomy.json says how far an agent goes without asking. Merging is never done here:
+// with merge auto, npm run pr enables GitHub's auto-merge, which waits for the base branch's
+// required checks and merges only when they pass.
+
+const AUTONOMY_PATH = ".harness/autonomy.json";
+const AUTONOMY_STOPS = ["spend", "redeclare", "gate-fails-twice", "ci-fails-twice", "destructive"];
+const AUTONOMY_REQUIRED_STOPS = ["spend", "destructive"];
+const AUTONOMY_DEFAULT = { merge: "ask", continue: "ask", stopFor: AUTONOMY_STOPS };
+
+// The validated policy; the safe default when the file is absent.
+function loadAutonomy() {
+  if (!existsSync(AUTONOMY_PATH)) return { ...AUTONOMY_DEFAULT, source: "default" };
+  let policy;
+  try {
+    policy = readJson(AUTONOMY_PATH);
+  } catch (error) {
+    fail(`${AUTONOMY_PATH} is not valid JSON: ${error.message}`);
+  }
+  const unknown = Object.keys(policy ?? {}).filter((key) => !["$comment", "merge", "continue", "stopFor"].includes(key));
+  if (unknown.length > 0) fail(`${AUTONOMY_PATH} has unknown key(s): ${unknown.join(", ")}`);
+  if (!["ask", "auto"].includes(policy.merge)) fail(`${AUTONOMY_PATH} merge must be "ask" or "auto"`);
+  if (!["ask", "next-feature"].includes(policy.continue)) fail(`${AUTONOMY_PATH} continue must be "ask" or "next-feature"`);
+  if (!Array.isArray(policy.stopFor)) fail(`${AUTONOMY_PATH} stopFor must be an array`);
+  const unknownStops = policy.stopFor.filter((stop) => !AUTONOMY_STOPS.includes(stop));
+  if (unknownStops.length > 0) fail(`${AUTONOMY_PATH} stopFor has unknown case(s): ${unknownStops.join(", ")} (known: ${AUTONOMY_STOPS.join(", ")})`);
+  const missing = AUTONOMY_REQUIRED_STOPS.filter((stop) => !policy.stopFor.includes(stop));
+  if (missing.length > 0) fail(`${AUTONOMY_PATH} stopFor must keep ${missing.join(" and ")}: an agent always stops before spending money or destroying data`);
+  return { merge: policy.merge, continue: policy.continue, stopFor: policy.stopFor, source: AUTONOMY_PATH };
+}
+
+function ensureAutonomyPolicy() {
+  if (!existsSync(AUTONOMY_PATH)) return;
+  const policy = loadAutonomy();
+  pass(`${AUTONOMY_PATH} is valid (merge ${policy.merge}, continue ${policy.continue})`);
+}
+
+function autonomyLine() {
+  const policy = loadAutonomy();
+  return `Autonomy (${policy.source === "default" ? "default policy" : policy.source}): merge ${policy.merge}, continue ${policy.continue}; always stop for ${policy.stopFor.join(", ")}`;
+}
+
+function defaultBranchName() {
+  const head = gitCapture(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+  if (head) return head.replace(/^origin\//, "");
+  for (const name of ["master", "main"]) {
+    if (gitCapture(["rev-parse", "--verify", "--quiet", `refs/heads/${name}`]) !== null) return name;
+    if (gitCapture(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}`]) !== null) return name;
+  }
+  return null;
+}
+
+// The pull request's title and body: the latest session note, else the last commit.
+function pullRequestText() {
+  const latest = existsSync("progress") ? progressSessions().at(-1) : undefined;
+  if (latest) {
+    const [heading, ...rest] = readText(path.join("progress", latest.filename)).split(/\r?\n/);
+    const title = heading.split(" — ").slice(2).join(" — ").trim() || heading.replace(/^#+\s*/, "");
+    return { title, body: rest.join("\n").trim() };
+  }
+  return { title: gitCapture(["log", "-1", "--format=%s"]) ?? "Changes", body: gitCapture(["log", "-1", "--format=%b"]) ?? "" };
+}
+
+function runGh(args) {
+  const bin = process.env.GH_BIN || "gh";
+  const [command, prefix] = /\.(mjs|js)$/.test(bin) ? [process.execPath, [bin]] : [bin, []];
+  const result = spawnSync(command, [...prefix, ...args], { encoding: "utf8" });
+  return { missing: result.error?.code === "ENOENT", exit: result.error ? 1 : (result.status ?? 1), stdout: (result.stdout ?? "").trim(), stderr: (result.stderr ?? "").trim() };
+}
+
+function openPullRequest() {
+  const policy = loadAutonomy();
+  const branch = getCurrentBranch();
+  const base = defaultBranchName();
+  if (!branch) fail("pr: not on a branch");
+  if (!base) fail("pr: cannot tell the default branch (no origin/HEAD, master or main)");
+  if (branch === base) fail(`pr: ${branch} is the default branch; work on a feature branch and run npm run pr there`);
+  const push = spawnSync("git", ["push", "-u", "origin", branch], { encoding: "utf8" });
+  if (push.error || push.status !== 0) fail(`pr: git push failed, so no pull request was opened: ${(push.stderr ?? push.error?.message ?? "").trim()}`);
+  pass(`Pushed ${branch} to origin`);
+
+  const existing = runGh(["pr", "view", branch, "--json", "number,url,state"]);
+  if (existing.missing) {
+    console.log(`NOTE: gh not found (set GH_BIN, or install the GitHub CLI): ${branch} is pushed; open its pull request against ${base} yourself`);
+    return;
+  }
+  let url = null;
+  if (existing.exit === 0) {
+    try {
+      const view = JSON.parse(existing.stdout);
+      if (view.state === "OPEN") url = view.url;
+    } catch {
+      url = null;
+    }
+  }
+  if (url) {
+    pass(`Pull request already open: ${url}`);
+  } else {
+    const { title, body } = pullRequestText();
+    const scratch = mkdtempSync(path.join(os.tmpdir(), "harness-pr-"));
+    const bodyFile = path.join(scratch, "body.md");
+    writeFileSync(bodyFile, `${body}${EOL}`, "utf8");
+    const created = runGh(["pr", "create", "--base", base, "--head", branch, "--title", title, "--body-file", bodyFile]);
+    rmSync(scratch, { recursive: true, force: true });
+    if (created.exit !== 0) fail(`pr: gh pr create failed: ${created.stderr || created.stdout}`);
+    url = created.stdout.split(/\r?\n/).filter(Boolean).at(-1);
+    pass(`Opened ${url}`);
+  }
+
+  if (policy.merge !== "auto") {
+    console.log(`Autonomy: merge is "ask" (${policy.source}) — the pull request waits for a person to merge it`);
+    return;
+  }
+  const auto = runGh(["pr", "merge", branch, "--auto", "--merge"]);
+  if (auto.exit === 0) {
+    pass("Auto-merge enabled: GitHub merges the pull request when its required checks pass");
+  } else {
+    console.log(`NOTE: GitHub refused auto-merge (${auto.stderr || auto.stdout}); the pull request stays open. Auto-merge needs required checks on ${base} (branch protection) and auto-merge allowed in the repository settings.`);
+  }
+  if (policy.continue === "next-feature") console.log("Autonomy: continue is next-feature — start the next unblocked planned feature on a branch stacked on this one");
+}
+
 // ---- Opt-in push and commit-message hooks (feat-058, D-068) ------------------------
 // Installed with pre-commit (they live in the same core.hooksPath folder). pre-push refuses a
 // push to the default branch unless HARNESS_ALLOW_DEFAULT_PUSH=1; commit-msg applies the rules
@@ -3631,6 +3755,7 @@ function printHelp() {
   console.log("  session-start  Record session start");
   console.log("  session-end    Record session end");
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
+  console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
@@ -3676,6 +3801,7 @@ switch (mode) {
     ensureCiRunsEvidenceCheck();
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
+    ensureAutonomyPolicy();
     pass("Harness files, JSON manifests, and framework docs are present");
     break;
   }
@@ -3747,6 +3873,14 @@ switch (mode) {
   }
   case "progress-new": {
     newProgressNote(args.join(" "));
+    break;
+  }
+  case "pr": {
+    openPullRequest();
+    break;
+  }
+  case "lint:autonomy": {
+    ensureAutonomyPolicy();
     break;
   }
   case "skill": {

@@ -1171,3 +1171,20 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: Codex and Gemini CLI can be measured on every state-reading grader with one option.
 - Negative: their runs cannot catch a direct edit of feature state until their tool-call output is parsed; Gemini's flags may need adjusting at the first real run.
+
+### D-074: A configurable autonomy policy; merging is delegated to GitHub's required checks
+
+**Date:** 2026-12-01
+**Status:** accepted
+**Context:** Every pull request in this repository waited for a person to say "merge" once CI passed, and every finished feature for a go-ahead to start the next, although the gates (check, verify-feature, evidence-check, CI) already decide whether the work is acceptable. The agent could not wait for CI itself (it may not poll), GitHub refused auto-merge because master had no required checks, and the one workaround, merging with checks still pending, would have put a red commit on master at PR #79.
+**Decision:**
+- `.harness/autonomy.json`: `merge` (ask | auto), `continue` (ask | next-feature) and `stopFor` (spend, redeclare, gate-fails-twice, ci-fails-twice, destructive). Lint validates it; `spend` and `destructive` cannot be removed. Adopters get the safe default (ask, ask, every stop) through the manifest's templates, placed only when missing; this repository sets auto and next-feature.
+- `npm run pr` pushes the branch, opens or reuses its pull request with the latest session note as title and body, and with `merge: auto` runs `gh pr merge --auto --merge`. The harness never merges itself: GitHub does, and only when the required checks pass. A refused auto-merge or a missing `gh` leaves the pull request open with a message.
+- AGENTS.md's Autonomy section and the feature-cycle skill tell agents to read the policy and when to stop; the brief prints it. This repository's master now requires `check (18)`, `check (24)` and `windows` (a repository setting, applied 2026-11-30 with the maintainer's approval).
+**Alternatives considered:**
+- Let the agent merge with `gh pr merge` once local checks pass — rejected: CI runs platforms the local machine does not (PR #79 failed only on Linux).
+- Poll CI from a script until green, then merge — rejected: it holds an agent turn for minutes and duplicates what GitHub's auto-merge already does.
+- A single "autonomous: true" switch — rejected: merging and moving on are separate decisions, and the stop cases must be explicit.
+**Consequences:**
+- Positive: with merge auto and next-feature, a declared plan runs from feature to merged pull request to the next feature, stopping only for listed cases.
+- Negative: auto-merge depends on hosting-side settings (required checks, auto-merge allowed) that the harness cannot apply itself; without them `merge: auto` degrades to opening the pull request.

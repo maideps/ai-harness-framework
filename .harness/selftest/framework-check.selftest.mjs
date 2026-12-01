@@ -4064,3 +4064,133 @@ test("templates/gitignore: ignores .env and .env.* but not .env.example, and lan
     cleanupLane(root, lane);
   }
 });
+
+// ---- feat-065 (D-074): configurable autonomy policy and npm run pr --------------------
+
+// A stand-in for the GitHub CLI: logs each call (with the PR body) and answers like gh.
+const GH_STUB = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const entry = { args };
+const bodyIndex = args.indexOf("--body-file");
+if (bodyIndex !== -1) entry.body = readFileSync(args[bodyIndex + 1], "utf8");
+appendFileSync(process.env.GH_LOG, JSON.stringify(entry) + "\\n");
+if (args[0] === "pr" && args[1] === "view") {
+  if (existsSync(process.env.GH_STATE)) { process.stdout.write(readFileSync(process.env.GH_STATE, "utf8")); process.exit(0); }
+  process.stderr.write("no pull requests found"); process.exit(1);
+}
+if (args[0] === "pr" && args[1] === "create") {
+  writeFileSync(process.env.GH_STATE, JSON.stringify({ number: 7, url: "https://example.test/pull/7", state: "OPEN" }));
+  process.stdout.write("https://example.test/pull/7\\n"); process.exit(0);
+}
+if (args[0] === "pr" && args[1] === "merge") {
+  const code = Number(process.env.GH_MERGE_EXIT || 0);
+  if (code !== 0) process.stderr.write("auto-merge is not allowed for this repository");
+  process.exit(code);
+}
+process.exit(2);
+`;
+
+// A repository on feat/x with a bare origin (master pushed), a session note, a stub gh.
+function prFixture({ merge = "auto", next = "next-feature" } = {}) {
+  const root = progressFixture([], []);
+  const remote = `${root}-origin.git`;
+  spawnSync("git", ["init", "-q", "--bare", remote]);
+  git(root, "init", "-q", "-b", "master");
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  git(root, "remote", "add", "origin", remote);
+  write(root, ".harness/autonomy.json", `${JSON.stringify({ merge, continue: next, stopFor: ["spend", "redeclare", "gate-fails-twice", "ci-fails-twice", "destructive"] })}\n`);
+  commitAll(root, "base");
+  git(root, "push", "-q", "origin", "master");
+  git(root, "checkout", "-q", "-b", "feat/x");
+  write(root, "progress/001-2026-12-01.md", "### Session 001 — 2026-12-01 — Ship the thing (feat-001)\n\n- Goal: ship it\n- Completed: it shipped\n");
+  commitAll(root, "work");
+  write(root, "gh-stub.mjs", GH_STUB);
+  const env = { GH_BIN: path.join(root, "gh-stub.mjs"), GH_LOG: path.join(root, "gh.log"), GH_STATE: path.join(root, "gh-state.json") };
+  const calls = () => (existsSync(env.GH_LOG) ? readFileSync(env.GH_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  return { root, remote, env, calls, done: () => { cleanup(root); rmSync(remote, { recursive: true, force: true }); } };
+}
+
+test("pr: pushes the branch, opens a pull request from the latest note, and enables auto-merge when merge is auto (feat-065)", () => {
+  const repo = prFixture();
+  try {
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Pushed feat\/x to origin/);
+    assert.match(result.output, /Opened https:\/\/example\.test\/pull\/7/);
+    assert.match(result.output, /Auto-merge enabled/);
+    assert.match(result.output, /continue is next-feature/);
+    const remoteHead = spawnSync("git", ["rev-parse", "refs/heads/feat/x"], { cwd: repo.remote, encoding: "utf8" }).stdout.trim();
+    assert.equal(remoteHead, git(repo.root, "rev-parse", "HEAD"), "the branch reached origin");
+    const [view, create, merge] = repo.calls();
+    assert.deepEqual(view.args.slice(0, 3), ["pr", "view", "feat/x"]);
+    assert.deepEqual(create.args.slice(0, 8), ["pr", "create", "--base", "master", "--head", "feat/x", "--title", "Ship the thing (feat-001)"]);
+    assert.match(create.body, /- Goal: ship it\n- Completed: it shipped/);
+    assert.deepEqual(merge.args, ["pr", "merge", "feat/x", "--auto", "--merge"]);
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: reuses an open pull request; with merge ask it never enables auto-merge (feat-065)", () => {
+  const repo = prFixture({ merge: "ask", next: "ask" });
+  try {
+    assert.equal(run(repo.root, "pr", [], repo.env).exit, 0);
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Pull request already open: https:\/\/example\.test\/pull\/7/);
+    assert.match(result.output, /merge is "ask"/);
+    const verbs = repo.calls().map((call) => call.args[1]);
+    assert.deepEqual(verbs, ["view", "create", "view"], "one pull request, no merge call");
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: refuses the default branch; a missing gh or a refused auto-merge exit 0 with a message (feat-065)", () => {
+  const repo = prFixture();
+  try {
+    git(repo.root, "checkout", "-q", "master");
+    let result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /master is the default branch/);
+    git(repo.root, "checkout", "-q", "feat/x");
+
+    result = run(repo.root, "pr", [], { ...repo.env, GH_BIN: "no-such-gh-binary-for-tests" });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /gh not found .*feat\/x is pushed/);
+
+    result = run(repo.root, "pr", [], { ...repo.env, GH_MERGE_EXIT: "1" });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /GitHub refused auto-merge \(auto-merge is not allowed for this repository\); the pull request stays open/);
+  } finally {
+    repo.done();
+  }
+});
+
+test("lint:autonomy and the brief: shipped default valid, bad values and dropped safety stops rejected (feat-065)", () => {
+  const root = progressFixture([], []);
+  try {
+    let result = run(root, "brief");
+    assert.match(result.output, /Autonomy \(default policy\): merge ask, continue ask; always stop for spend, redeclare, gate-fails-twice, ci-fails-twice, destructive/);
+    write(root, ".harness/autonomy.json", readFileSync(path.resolve(path.dirname(RUNNER), "..", "templates", "autonomy.json"), "utf8"));
+    result = run(root, "lint:autonomy");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /valid \(merge ask, continue ask\)/);
+    const cases = [
+      [{ merge: "always", continue: "ask", stopFor: ["spend", "destructive"] }, /merge must be "ask" or "auto"/],
+      [{ merge: "auto", continue: "forever", stopFor: ["spend", "destructive"] }, /continue must be "ask" or "next-feature"/],
+      [{ merge: "auto", continue: "ask", stopFor: ["spend"] }, /stopFor must keep destructive/],
+      [{ merge: "auto", continue: "ask", stopFor: ["spend", "destructive", "boredom"] }, /unknown case\(s\): boredom/],
+      [{ merge: "auto", continue: "ask", stopFor: ["spend", "destructive"], yolo: true }, /unknown key\(s\): yolo/],
+    ];
+    for (const [policy, message] of cases) {
+      write(root, ".harness/autonomy.json", JSON.stringify(policy));
+      result = run(root, "lint:autonomy");
+      assert.equal(result.exit, 1, JSON.stringify(policy));
+      assert.match(result.output, message);
+    }
+  } finally {
+    cleanup(root);
+  }
+});

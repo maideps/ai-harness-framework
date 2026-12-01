@@ -1,0 +1,12 @@
+{
+  "$comment": "How far an agent goes without asking (feat-065). merge: ask | auto (npm run pr enables GitHub auto-merge, which waits for the base branch's required checks). continue: ask | next-feature (after npm run pr, start the next unblocked planned feature). stopFor: cases where the agent always stops and asks; spend and destructive cannot be removed. See the Autonomy section of docs/USAGE.md.",
+  "merge": "ask",
+  "continue": "ask",
+  "stopFor": [
+    "spend",
+    "redeclare",
+    "gate-fails-twice",
+    "ci-fails-twice",
+    "destructive"
+  ]
+}

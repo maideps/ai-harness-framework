@@ -14,6 +14,8 @@ The core workflow of this harness. Everything else serves this loop.
 
 ## Workflow
 
+When the gate has passed and the session note is written, run `npm run pr`: it pushes the branch and opens the pull request, and with `merge: auto` in `.harness/autonomy.json` enables auto-merge. With `continue: next-feature`, go straight on to the next unblocked planned feature; stop only for a case in `stopFor`.
+
 Load the other skills this loop names with `npm run skill -- <name>` (for example `npm run skill -- clarify`), not by opening their files: the command prints the skill and records the load for the session note.
 
 1. Read `feature_list.json` — it is the source of truth, not chat history. To add a feature, use `npm run add-feature -- <id> <name> [--behavior ..] [--verification ..] [--depends a,b] [--layer label=cmd]` instead of hand-writing the JSON.

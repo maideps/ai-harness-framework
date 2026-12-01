@@ -101,7 +101,7 @@ Required checks (each with its npm mirror):
 - `make e2e` / `npm run e2e` — End-to-end tests (required for cross-component changes)
 - `make quality` / `npm run quality` — Opt-in metric gates from `.harness/quality.json` (coverage, mutation score, …); SKIP while disabled
 
-Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-feature` (`npm run verify-feature -- <id>`), `clarify` (`npm run clarify -- <id> [--record <file>]`), `activate` (`npm run activate -- <id>`), `evidence-check` (`-- --base <ref>`; CI runs it on pull requests), `verify-all`, `lane-new` (`-- <id>`), `lane-list`, `lane-land` (`-- <id>`), `lane-drop` (`-- <id>`), `lane-suggest`, `migrate-feature-state`, `add-feature` (`-- <id> <name>`), `vcr`, `harness-docs`, `create-harness`, `harness-upgrade`, `harness-audit`, `backup-list`, `backup-pin` (`-- <id>`), `backup-unpin` (`-- <id>`), `backup-restore` (`-- <id>`), `report`, `skill` (`-- <name>`), `skill-usage` (`-- --days <n>`), `sweep`, `session-start`, `session-end`, `clean-check`, `hooks-install`, `hooks-uninstall`, `setup`, `dev`, `help`.
+Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-feature` (`npm run verify-feature -- <id>`), `clarify` (`npm run clarify -- <id> [--record <file>]`), `activate` (`npm run activate -- <id>`), `evidence-check` (`-- --base <ref>`; CI runs it on pull requests), `verify-all`, `lane-new` (`-- <id>`), `lane-list`, `lane-land` (`-- <id>`), `lane-drop` (`-- <id>`), `lane-suggest`, `migrate-feature-state`, `add-feature` (`-- <id> <name>`), `vcr`, `harness-docs`, `create-harness`, `harness-upgrade`, `harness-audit`, `backup-list`, `backup-pin` (`-- <id>`), `backup-unpin` (`-- <id>`), `backup-restore` (`-- <id>`), `report`, `pr`, `skill` (`-- <name>`), `skill-usage` (`-- --days <n>`), `sweep`, `session-start`, `session-end`, `clean-check`, `hooks-install`, `hooks-uninstall`, `setup`, `dev`, `help`.
 
 `make check` runs `check-full`: all layers in order (lint → check-arch → typecheck → test → build → e2e → optional verify-all → optional quality). When every file the branch changed (against its merge-base with the default branch, plus uncommitted and untracked files) is documentation — under `docs/`, or a `.md` file outside `skills/` and `templates/` — it runs only lint and reports the other layers as SKIP, not verified; `make check FULL=1` / `npm run check -- --full` runs them all. `verify-feature` and CI never scope (feat-056, D-066). the architecture rules run right after lint, so a rule violation fails the check before the slower layers start. The multi-repo layer reports SKIP when its markers are absent, and the quality layer while `.harness/quality.json` is disabled; other unconfigured layers also report SKIP and do not count as verified. A failing layer stops the chain. Both surfaces delegate to the same Node runner (`scripts/framework-check.mjs`); `npm run check` is the make-free entrypoint.
 
@@ -126,6 +126,15 @@ Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-f
 - Codex and Gemini CLI get no shipped permission file; `docs/TOOLS.md` says how to get the same protection there, and how to opt into Claude Code's OS sandbox
 - Never add `allow` rules for sensitive actions (writes outside the project, network, installs, pushes) to the shared settings file — it applies to every teammate
 - MCP integrations and permitted capabilities are documented in `docs/TOOLS.md`
+
+## Autonomy
+
+`.harness/autonomy.json` says how far you go without asking (the session brief prints it). Read it at session start and follow it:
+
+- **merge**: `ask` — open the pull request with `npm run pr` and leave merging to a person. `auto` — `npm run pr` also enables GitHub auto-merge, which merges only when the base branch's required checks pass. Never merge by hand to get around a red or pending check.
+- **continue**: `ask` — stop after the pull request and report. `next-feature` — start the next unblocked planned feature right away, on a branch stacked on the one just opened, without asking.
+- **stopFor**: always stop and ask, whatever the two settings say, for each case listed: `spend` (anything that costs money or tokens, real eval trials included), `redeclare` (changing a feature's behavior or verification), `gate-fails-twice` and `ci-fails-twice` (the same failure twice in a row), `destructive` (deleting branches, data or history beyond a normal merge). `spend` and `destructive` cannot be removed; lint rejects a policy without them.
+- New scope (a feature nobody declared) always needs a person, whatever the policy says.
 
 ## Skills
 

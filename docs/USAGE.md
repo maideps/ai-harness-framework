@@ -225,6 +225,24 @@ Projects that span multiple repositories can activate the multi-repo component:
 
 Single-repo projects never need the component: `check` passes without it, and `verify-all` reports `[SKIP] Multi-repo component not activated` when its files are absent. Once activated but still only holding the untouched `example` scaffold (no real repositories added yet), `verify-all` honestly reports `[SKIP] verify-all ran but nothing was verified yet` rather than a silent pass — it only reports success once at least one real repository's verify script actually runs and passes. Repositories without any supported verify script are SKIPped, not passed.
 
+## Autonomy
+
+`.harness/autonomy.json` sets how far an agent goes without asking (feat-065, D-074):
+
+```json
+{
+  "merge": "ask",
+  "continue": "ask",
+  "stopFor": ["spend", "redeclare", "gate-fails-twice", "ci-fails-twice", "destructive"]
+}
+```
+
+- **`merge`**: `ask` (the shipped default) or `auto`. `npm run pr` (`make pr`) pushes the current branch (never the default branch), opens its pull request through the GitHub CLI, or reuses the open one, with the latest session note as title and body. With `auto` it then runs `gh pr merge --auto --merge`: GitHub merges the pull request only once the base branch's required checks pass, so a red or unfinished CI never merges. That needs branch protection with required checks on the base branch (Settings → Branches) and auto-merge allowed in the repository settings; when GitHub refuses, `npm run pr` says why and leaves the pull request open. Without the GitHub CLI it pushes and says so. `GH_BIN` points at another `gh`.
+- **`continue`**: `ask` (default) or `next-feature`: after `npm run pr`, the agent starts the next unblocked planned feature, stacked on the branch it just opened.
+- **`stopFor`**: the cases where the agent always stops and asks: spending money or tokens, redeclaring a feature, the same gate or CI failure twice, destructive steps. `spend` and `destructive` can't be removed; `npm run lint` rejects a policy without them, or with unknown keys or values.
+
+The file is yours: `create-harness` and `harness-upgrade` place the safe default only when it is missing. The session brief prints the policy in effect.
+
 ## Git Hooks (opt-in)
 
 `npm run hooks-install` (or `make hooks-install`) makes git run the fast static checks, `npm run lint` and then `npm run check-arch`, before every commit, and block the commit when either fails, naming the failed step and how to rerun it. Because it is a git hook, it applies to every agent (Claude Code, Codex, Gemini) and every human committing in that clone.
