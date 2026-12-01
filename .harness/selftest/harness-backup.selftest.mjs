@@ -203,7 +203,45 @@ test("pinBackup: throws a clear error for an unknown backup id", () => {
   }
 });
 
-const BACKUP_CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "harness-backup.mjs");
+// #127: "pin .." resolved to .harness/manifest.json and rewrote it; "restore .." crashed.
+test("pinBackup / restoreBackup: an id that is not a backup id never reaches a file outside the backups folder (#127)", () => {
+  const root = adopterFixture();
+  const manifest = `${JSON.stringify({ harness: "x" })}\n`;
+  write(root, ".harness/manifest.json", manifest);
+  try {
+    for (const id of ["..", "../..", "../../x"]) {
+      assert.throws(() => pinBackup(root, id, true), new RegExp(`backup ${id.replace(/\./g, "\\.")} not found`));
+      assert.throws(() => restoreBackup(root, id), /not found/);
+    }
+    assert.equal(readFileSync(path.join(root, ".harness", "manifest.json"), "utf8"), manifest);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("restoreBackup: refuses a backup that records a path outside the root, before writing anything (#127)", () => {
+  const harnessRoot = harnessFixture();
+  const parent = adopterFixture();
+  const root = path.join(parent, "adopter");
+  write(root, "AGENTS.md", "before\n");
+  write(parent, "outside.txt", "not the adopter's\n");
+  try {
+    const backup = createBackup(root, SURFACES, harnessRoot);
+    const manifestPath = path.join(root, ".harness", "backups", backup.id, "manifest.json");
+    const recorded = JSON.parse(readFileSync(manifestPath, "utf8"));
+    recorded.files.push({ path: "../outside.txt", existed: false, checksum: null });
+    writeFileSync(manifestPath, JSON.stringify(recorded), "utf8");
+    write(root, "AGENTS.md", "after\n");
+
+    assert.throws(() => restoreBackup(root, backup.id), /outside/);
+    assert.equal(readFileSync(path.join(parent, "outside.txt"), "utf8"), "not the adopter's\n");
+    assert.equal(readFileSync(path.join(root, "AGENTS.md"), "utf8"), "after\n", "nothing is restored");
+  } finally {
+    cleanup(harnessRoot, parent);
+  }
+});
+
+const BACKUP_CLI =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "harness-backup.mjs");
 
 // #126: harness-upgrade runs from the framework clone against another directory, so the
 // commands must reach that directory's backups, not the current directory's.

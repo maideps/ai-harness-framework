@@ -89,7 +89,12 @@ function backupsRoot(root) {
   return path.join(root, BACKUPS_DIR);
 }
 
+// Backup ids are createdAt with ":" and "." replaced. Anything else ("..", "../../x") would
+// resolve to a manifest.json outside the backups folder, which pin would then rewrite (#127).
+const BACKUP_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+
 function readManifest(root, id) {
+  if (!BACKUP_ID.test(id)) return null;
   const manifestPath = path.join(backupsRoot(root), id, "manifest.json");
   if (!existsSync(manifestPath)) return null;
   return JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -191,12 +196,19 @@ export function resolveBackupId(root, id) {
 
 // Restores every file recorded in the backup: existed=true writes the
 // snapshotted content back; existed=false removes the file (reverting
-// whatever the operation created that did not exist before it ran).
+// whatever the operation created that did not exist before it ran). A recorded path that
+// resolves outside root refuses the whole restore before anything is written (#127).
 export function restoreBackup(root, id) {
   const resolvedId = resolveBackupId(root, id);
   const manifest = readManifest(root, resolvedId);
   if (!manifest) {
     throw new Error(`backup ${resolvedId} not found`);
+  }
+  for (const file of manifest.files) {
+    const rel = path.relative(path.resolve(root), path.resolve(root, file.path));
+    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      throw new Error(`backup ${resolvedId} records ${file.path}, which is outside ${root}; nothing was restored`);
+    }
   }
   let restored = 0;
   let removed = 0;
