@@ -2,10 +2,16 @@ name: publish
 
 # Publishing to npm is a deliberate act, started by hand (D-027): a version tag or a GitHub
 # release no longer publishes on its own. To publish a release, run this workflow from the
-# Actions tab on its tag (for example v0.5.0); the gates below still run, and the tag must
-# match package.json. NPM_TOKEN must be a granular token allowed to publish under 2FA.
+# Actions tab on its tag (for example v0.5.0); the gates below still run, and the run fails
+# unless it was started on a v* tag that matches package.json (#112). The package is published
+# with provenance and without lifecycle scripts, so the token never reaches the gate scripts.
+# NPM_TOKEN must be a granular token allowed to publish under 2FA.
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
 
 jobs:
   publish:
@@ -21,9 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Explicit gates with clear CI log lines. The publish step's
-      # prepublishOnly hook (npm run check && npm run check-arch) runs the
-      # same gates again at publish time, so a broken build cannot ship.
+      # Explicit gates with clear CI log lines. These are the same gates as the
+      # prepublishOnly hook (npm run check && npm run check-arch), which the
+      # publish step skips with --ignore-scripts, so a broken build cannot ship.
       - name: Full verification
         run: npm run check
 
@@ -31,11 +37,15 @@ jobs:
         run: npm run check-arch
 
       # A tag must match the version being published, so a vX.Y.Z tag can
-      # never silently publish a different version from package.json.
+      # never silently publish a different version from package.json. A run
+      # started on a branch fails here instead of publishing that branch.
       - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "Run this workflow on a v* tag, not $GITHUB_REF"
+            exit 1
+          fi
           TAG="${GITHUB_REF#refs/tags/v}"
           PKG="$(node -p "require('./package.json').version")"
           if [ "$TAG" != "$PKG" ]; then
@@ -44,7 +54,9 @@ jobs:
           fi
           echo "Tag v$TAG matches package version $PKG"
 
+      # --ignore-scripts keeps NODE_AUTH_TOKEN out of the lifecycle scripts:
+      # the gates already ran above without it.
       - name: Publish to npm
-        run: npm publish
+        run: npm publish --provenance --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

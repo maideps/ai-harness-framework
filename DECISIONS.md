@@ -393,6 +393,7 @@ This file records significant architectural decisions, their context, alternativ
 - `publish.yml` runs only on `workflow_dispatch`.
 - Releases are GitHub releases on version tags.
 - Publishing to npm means starting the workflow by hand on the release's tag. It still runs the full check and the architecture rules, and requires the tag to match `package.json`. It needs a granular npm token allowed to publish under 2FA in `NPM_TOKEN`.
+- A run started on anything but a `v*` tag fails at the tag check instead of skipping it, so a dispatch from a branch cannot publish that branch (#112). The job asks only for `contents: read` and `id-token: write`, and publishes with `npm publish --provenance --ignore-scripts`: the gates run as their own steps first, so the `prepublishOnly` gate scripts never run with the npm token in their environment.
 **Alternatives considered:**
 - Keep tag-triggered publishing — Rejected: every release would carry a failing publish run until the token changes, and once the token works, a tag would publish without a second look.
 - Publish on a "release published" event — Rejected for the same reason: a release would still mean an npm publish.
