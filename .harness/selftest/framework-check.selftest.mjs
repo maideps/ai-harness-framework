@@ -4557,3 +4557,175 @@ test("lint: review files must name a reviewer, list findings with a mark or say 
     cleanup(root);
   }
 });
+
+// ---- Medium-severity review fixes (#102–#109) ------------------------------------------
+
+test("check-arch: the untracked-file warning names a non-ASCII file as itself, not git-quoted (#102)", () => {
+  const root = archRulesFixture([]);
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  spawnSync("git", ["add", ".harness/arch-rules.json"], { cwd: root });
+  write(root, "docs/café.md", "untracked\n");
+  try {
+    const result = run(root, "check-arch");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /docs\/café\.md/);
+    assert.doesNotMatch(result.stdout, /\\303/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("feature ids must be safe file names, with or without a featureIdPattern (#103)", () => {
+  const root = fixture();
+  write(root, "feature_list.json", `${JSON.stringify({ features: [] }, null, 2)}\n`);
+  try {
+    for (const id of ["../../escaped", "a/b", "feat:1"]) {
+      const result = run(root, "add-feature", [id, "Bad", "id"]);
+      assert.equal(result.exit, 1, `${id}: ${result.output}`);
+      assert.match(result.stderr, /is not a safe file name/);
+    }
+    assert.ok(!existsSync(path.join(path.dirname(path.dirname(root)), "escaped.json")), "nothing written outside the repository");
+  } finally {
+    cleanup(root);
+  }
+  const declared = splitFeatureFixture([
+    { id: "a/b", name: "Bad", behavior: "b", verification: "v", dependencies: [], layers: [{ label: "L", cmd: "true", repair: "r" }] },
+  ]);
+  try {
+    const result = run(declared, "typecheck");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stderr, /feature id "a\/b" is not a safe file name/);
+  } finally {
+    cleanup(declared);
+  }
+});
+
+test("a truncated state shard fails naming the file instead of a bare SyntaxError (#104)", () => {
+  const root = splitFeatureFixture([{ id: "feat-001", state: "planned", dependencies: [], layers: [] }]);
+  write(root, ".harness/state/feat-001.json", '{ "state": "pass');
+  try {
+    const result = run(root, "activate", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stderr, /\.harness[\\/]state[\\/]feat-001\.json is not valid JSON/);
+    assert.doesNotMatch(result.stderr, /SyntaxError/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+function oneFeatureRepo(layers) {
+  const root = fixture();
+  write(root, "feature_list.json", `${JSON.stringify({ features: [{ id: "feat-001", name: "One", behavior: "b", verification: "v", dependencies: [], layers }] }, null, 2)}\n`);
+  for (const args of [["init", "-q"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"], ["add", "-A"], ["commit", "-qm", "fixture"]]) {
+    spawnSync("git", args, { cwd: root });
+  }
+  return root;
+}
+
+test("verify-feature: HEAD moving while the layers run fails instead of naming an untested commit (#106)", () => {
+  const root = oneFeatureRepo([
+    { label: "Commits", cmd: `git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m untested && ${NODE} -e "console.log('[PASS] ok')"`, repair: "r" },
+  ]);
+  try {
+    const result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /HEAD moved from \w+ to \w+ while the layers ran/);
+    assert.ok(!existsSync(path.join(root, ".harness", "state", "feat-001.json")), "no evidence recorded");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature: a feature with no layers fails instead of being recorded passing (#109)", () => {
+  const root = oneFeatureRepo([]);
+  try {
+    const result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /declares no verification layers/);
+    assert.ok(!existsSync(path.join(root, ".harness", "state", "feat-001.json")), "no evidence recorded");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("commit-msg: forbid rules ignore the diff after git commit -v's scissors line (#107)", () => {
+  const root = fixture();
+  write(root, ".harness/commit-rules.json", `${JSON.stringify({ enabled: true, forbid: ["TODO"] })}\n`);
+  const verbose = [
+    "feat: add code",
+    "",
+    "# Please enter the commit message for your changes.",
+    "# ------------------------ >8 ------------------------",
+    "# Do not modify or remove the line above.",
+    "diff --git a/app.js b/app.js",
+    "+// TODO remove later",
+    "",
+  ].join("\n");
+  write(root, "MSG_VERBOSE", verbose);
+  write(root, "MSG_BODY", "feat: add code\n\nstill TODO here\n");
+  try {
+    const clean = run(root, "commit-msg", ["MSG_VERBOSE"], { GIT_CEILING_DIRECTORIES: path.dirname(root) });
+    assert.equal(clean.exit, 0, clean.output);
+    const blocked = run(root, "commit-msg", ["MSG_BODY"], { GIT_CEILING_DIRECTORIES: path.dirname(root) });
+    assert.equal(blocked.exit, 1, blocked.output);
+    assert.match(blocked.stderr, /forbid TODO matches the line: "still TODO here"/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lanes: a harness in a subdirectory of the repository gets its lane state there, and lands (#105)", () => {
+  const outer = fixture();
+  const app = path.join(outer, "app");
+  write(app, "feature_list.json", `${JSON.stringify({ features: [{ id: "feat-001", dependencies: [], layers: [] }] }, null, 2)}\n`);
+  write(app, ".harness/state/feat-001.json", `${JSON.stringify({ state: "planned", evidence: "" }, null, 2)}\n`);
+  for (const args of [["init", "-q"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"], ["add", "-A"], ["commit", "-qm", "init"]]) {
+    spawnSync("git", args, { cwd: outer });
+  }
+  const worktreePath = laneWorktreePathFor(outer, "feat-001");
+  try {
+    const created = run(app, "lane-new", ["feat-001"]);
+    assert.equal(created.exit, 0, created.output);
+    const laneApp = path.join(worktreePath, "app");
+    assert.equal(JSON.parse(readFileSync(path.join(laneApp, ".harness/state/feat-001.json"), "utf8")).state, "active");
+    assert.ok(existsSync(path.join(laneApp, ".env.lane")), ".env.lane sits next to the lane's harness");
+    assert.ok(!existsSync(path.join(worktreePath, ".harness")), "nothing written at the worktree root");
+
+    write(laneApp, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "test" }, null, 2)}\n`);
+    spawnSync("git", ["add", "-A"], { cwd: worktreePath });
+    spawnSync("git", ["commit", "-q", "-m", "feat-001 passing"], { cwd: worktreePath });
+    assert.match(run(app, "lane-list").stdout, /lane\/feat-001\s+feature=feat-001\s+state=passing/);
+    const landed = run(app, "lane-land", ["feat-001"]);
+    assert.equal(landed.exit, 0, landed.output);
+    assert.equal(JSON.parse(readFileSync(path.join(app, ".harness/state/feat-001.json"), "utf8")).state, "passing");
+  } finally {
+    cleanupLane(outer, worktreePath);
+  }
+});
+
+test("lane-new: refuses while another feature is active in HEAD; marks the lane's feature active even if only this checkout had (#108)", () => {
+  const root = gitFeatureFixture([
+    { id: "feat-001", state: "active", dependencies: [], layers: [] },
+    { id: "feat-002", state: "planned", dependencies: [], layers: [] },
+  ]);
+  const lane2 = laneWorktreePathFor(root, "feat-002");
+  try {
+    const refused = run(root, "lane-new", ["feat-002"]);
+    assert.equal(refused.exit, 1, refused.output);
+    assert.match(refused.stderr, /feat-001 is active in HEAD's committed state/);
+    assert.ok(!existsSync(lane2), "no lane created");
+  } finally {
+    cleanupLane(root, lane2);
+  }
+
+  const uncommitted = gitFeatureFixture([{ id: "feat-001", state: "planned", dependencies: [], layers: [] }]);
+  const lane1 = laneWorktreePathFor(uncommitted, "feat-001");
+  write(uncommitted, ".harness/state/feat-001.json", `${JSON.stringify({ state: "active", evidence: "" }, null, 2)}\n`);
+  try {
+    const created = run(uncommitted, "lane-new", ["feat-001"]);
+    assert.equal(created.exit, 0, created.output);
+    assert.equal(JSON.parse(readFileSync(path.join(lane1, ".harness/state/feat-001.json"), "utf8")).state, "active");
+  } finally {
+    cleanupLane(uncommitted, lane1);
+  }
+});
