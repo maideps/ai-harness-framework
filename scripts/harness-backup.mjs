@@ -14,10 +14,13 @@
 // recent one. Retention: keep the 5 most recent *unpinned* backups; pinned
 // backups are never pruned.
 //
-//   node scripts/harness-backup.mjs list
-//   node scripts/harness-backup.mjs pin <backup-id>
-//   node scripts/harness-backup.mjs unpin <backup-id>
-//   node scripts/harness-backup.mjs restore <backup-id|latest>
+//   node scripts/harness-backup.mjs list [repo-dir]
+//   node scripts/harness-backup.mjs pin <backup-id> [repo-dir]
+//   node scripts/harness-backup.mjs unpin <backup-id> [repo-dir]
+//   node scripts/harness-backup.mjs restore <backup-id|latest> [repo-dir]
+//
+// repo-dir defaults to the current directory. harness-upgrade runs from the framework clone
+// against another directory, so the restore command it prints names that directory (#126).
 
 import { createHash } from "node:crypto";
 import {
@@ -213,8 +216,9 @@ export function restoreBackup(root, id) {
 }
 
 function main() {
-  const [subcommand, arg] = process.argv.slice(2);
-  const root = process.cwd();
+  const [subcommand, ...rest] = process.argv.slice(2);
+  const arg = subcommand === "list" ? undefined : rest[0];
+  const root = path.resolve((subcommand === "list" ? rest[0] : rest[1]) ?? ".");
 
   if (subcommand === "list") {
     const backups = listBackups(root);
@@ -231,7 +235,7 @@ function main() {
 
   if (subcommand === "pin" || subcommand === "unpin") {
     if (!arg) {
-      console.error(`usage: node scripts/harness-backup.mjs ${subcommand} <backup-id>`);
+      console.error(`usage: node scripts/harness-backup.mjs ${subcommand} <backup-id> [repo-dir]`);
       process.exit(1);
     }
     try {
@@ -246,7 +250,7 @@ function main() {
 
   if (subcommand === "restore") {
     if (!arg) {
-      console.error("usage: node scripts/harness-backup.mjs restore <backup-id|latest>");
+      console.error("usage: node scripts/harness-backup.mjs restore <backup-id|latest> [repo-dir]");
       process.exit(1);
     }
     try {
@@ -259,7 +263,7 @@ function main() {
     return;
   }
 
-  console.error("usage: node scripts/harness-backup.mjs list|pin <id>|unpin <id>|restore <id|latest>");
+  console.error("usage: node scripts/harness-backup.mjs list|pin <id>|unpin <id>|restore <id|latest> [repo-dir]");
   process.exit(1);
 }
 

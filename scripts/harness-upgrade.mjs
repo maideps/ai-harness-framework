@@ -499,7 +499,7 @@ function main() {
   } else if (report.backup.skipped) {
     console.log(`  Backup: skipped (${report.backup.reason})`);
   } else {
-    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id}`);
+    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id} "${root}"`);
   }
   const { added, updated, unchanged } = report.files;
   console.log(

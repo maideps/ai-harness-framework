@@ -632,6 +632,24 @@ test("harness-upgrade: the closing line says to run the full harness self-tests 
   }
 });
 
+// #126: the upgrade runs from the framework clone against another directory; the printed
+// restore command looked in the clone's own backups and failed.
+test("harness-upgrade: the printed restore command works from the harness root (#126)", () => {
+  const root = adopter();
+  write(root, "AGENTS.md", "# an older AGENTS.md\n");
+  try {
+    const cli = spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), root], { encoding: "utf8" });
+    assert.equal(cli.status, 0, `${cli.stdout}${cli.stderr}`);
+    const [, id, target] = /restore with: node scripts\/harness-backup\.mjs restore (\S+) "(.+)"\r?$/m.exec(cli.stdout) ?? [];
+    assert.equal(target, root, cli.stdout);
+    const restore = spawnSync(process.execPath, [path.join("scripts", "harness-backup.mjs"), "restore", id, target], { cwd: HARNESS_ROOT, encoding: "utf8" });
+    assert.equal(restore.status, 0, `${restore.stdout}${restore.stderr}`);
+    assert.equal(readFileSync(path.join(root, "AGENTS.md"), "utf8"), "# an older AGENTS.md\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // #125: run from an adopter that activated multi-repo, whose scripts/ holds verify-all, the upgrade
 // added verify-all to every target, multi-repo or not.
 test("harness-upgrade: an optional component's files reach only targets that already have them (#125)", () => {
