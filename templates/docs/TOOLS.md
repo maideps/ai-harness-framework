@@ -22,7 +22,7 @@ MCP servers are configured via:
 
 `create-harness` places `.claude/settings.json` (feat-031). It only **denies Claude Code reads** of files that usually hold secrets:
 
-- in the project, at any depth: `.env`, `.env.local`, `.env.*.local`, `.env.development`, `.env.production`, `.env.staging`, `.env.test`. `.env.example` and `.env.sample` stay readable, since agents need them to learn the configuration.
+- in the project, at any depth: `.env`, `.env.local`, `.env.*.local`, `.env.development`, `.env.production`, `.env.staging`, `.env.test`, `.env.dev`, `.env.prod`, `.env.ci`, `.env.stage`, `.env.qa`, `.env.uat`. `.env.example` and `.env.sample` stay readable, since agents need them to learn the configuration; a deny always beats an allow, so a `.env.*` wildcard would hide them too. Add a rule for any other name you keep secrets in.
 - in your home directory: `~/.ssh/`, `~/.aws/`, `~/.azure/`, `~/.config/gcloud/`, `~/.kube/`, `~/.gnupg/`, `~/.docker/config.json`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`.
 
 Everything else stays at Claude Code's defaults: it asks before editing files or running commands. Deny rules apply as soon as the project opens, before the folder is trusted, and they also stop `cat`, `head`, `tail`, `sed` and shell redirections from reading those paths.
