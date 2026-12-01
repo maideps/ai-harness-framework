@@ -424,8 +424,12 @@ export function getVerifyChain(cwd = ".") {
           chain.push({ cmd: `${pm} run ${name}`, allowedExitCodes: [0] });
         }
       };
-      if (scripts.check) add("check");
-      else if (scripts.typecheck) add("typecheck");
+      // `check` already runs lint, test and build; running them again doubled init.sh (#133).
+      if (scripts.check) {
+        add("check");
+        return chain;
+      }
+      if (scripts.typecheck) add("typecheck");
       else if (scripts["type-check"]) add("type-check");
       add("lint");
       add("test");

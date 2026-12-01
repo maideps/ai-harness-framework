@@ -126,6 +126,19 @@ test("getVerifyChain: node reads scripts and the package manager from cwd (#132)
   rmSync(root, { recursive: true, force: true });
 });
 
+// #133: `check` runs the whole chain, so init.sh must not run lint, test and build again after it.
+test("getVerifyChain: node runs only check when it exists, else typecheck, lint, test, build (#133)", () => {
+  const step = (name) => ({ cmd: `npm run ${name}`, allowedExitCodes: [0] });
+  const layers = { typecheck: "x", lint: "x", test: "x", build: "x" };
+  const withCheck = fixture({ "package.json": JSON.stringify({ scripts: { check: "x", ...layers } }) });
+  assert.deepEqual(getVerifyChain(withCheck), [step("check")]);
+  rmSync(withCheck, { recursive: true, force: true });
+
+  const withoutCheck = fixture({ "package.json": JSON.stringify({ scripts: layers }) });
+  assert.deepEqual(getVerifyChain(withoutCheck), ["typecheck", "lint", "test", "build"].map(step));
+  rmSync(withoutCheck, { recursive: true, force: true });
+});
+
 test("detectPackageManager: lockfiles win, npm is the default", () => {
   const npmRoot = fixture({ "package.json": "{}" });
   assert.equal(detectPackageManager(npmRoot), "npm");
