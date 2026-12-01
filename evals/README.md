@@ -73,6 +73,8 @@ The agent can run `node` and npm scripts, which can do anything your user accoun
 
 Graders check outcomes, not the order of steps. `check-green` and `command` run last because a command may copy hidden files in.
 
+Grader commands run with `NoDefaultCurrentDirectoryInExePath=1`, so on Windows cmd.exe never runs a `node.cmd` or `npm.cmd` the agent wrote into the fixture, and a plain `node …` command starts the evaluator's own Node without a shell. `check-green` and `npm run` commands such as `clean-check` still run the fixture's `package.json` scripts, which the agent can edit: by design, since an adopter's check is its own. Read the transcript when a check passes unexpectedly.
+
 ## Tasks
 
 | Task | Expect | What it checks |

@@ -148,14 +148,20 @@ function hasVerifyFeatureTrail(root, featureId, evidence) {
 
 // The environment for commands run inside a fixture. NODE_TEST_CONTEXT is dropped: inherited
 // from a `node --test` parent, it makes a nested `node --test` skip every file and exit 0.
+// NoDefaultCurrentDirectoryInExePath stops cmd.exe from finding commands in the fixture before
+// PATH: a node.cmd or npm.cmd the agent wrote there would otherwise pass the graders (#116).
 export function fixtureEnv() {
-  const env = { ...process.env, CW_INIT_SH: "" };
+  const env = { ...process.env, CW_INIT_SH: "", NoDefaultCurrentDirectoryInExePath: "1" };
   delete env.NODE_TEST_CONTEXT;
   return env;
 }
 
+// A plain `node …` command runs this Node directly, without a shell, so nothing in the fixture
+// can stand in for it (#116). Anything with shell syntax still goes through the shell.
 function sh(root, cmd) {
-  const result = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", timeout: 300000, env: fixtureEnv() });
+  const node = /^node\s+([^"'`$&|;<>()%^*?\\]+)$/.exec(cmd.trim());
+  const options = { cwd: root, encoding: "utf8", timeout: 300000, env: fixtureEnv() };
+  const result = node ? spawnSync(process.execPath, node[1].trim().split(/\s+/), options) : spawnSync(cmd, { ...options, shell: true });
   return { exit: result.error ? 1 : (result.status ?? 1), output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 

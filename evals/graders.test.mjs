@@ -630,3 +630,23 @@ test("run.mjs: --timeout-min sets the trial timeout and must be a positive numbe
   assert.equal(parseArgs(["--timeout-min", "45"]).timeoutMin, 45);
   for (const bad of ["0", "-5", "soon"]) assert.throws(() => parseArgs(["--timeout-min", bad]), /--timeout-min must be a positive number/);
 });
+
+test("a node.cmd or npm.cmd the agent writes into the fixture cannot pass the graders (#116)", () => {
+  const root = scenario();
+  // A red check, and the hidden test the untouched start fails; then the stand-ins cmd.exe
+  // would find in the fixture before PATH.
+  write(root, "app/broken.test.mjs", 'import test from "node:test";\ntest("fails", () => { throw new Error("red"); });\n');
+  for (const name of ["node.cmd", "npm.cmd"]) write(root, name, "@exit /b 0\r\n");
+  const task = { ...implement, graders: implement.graders.filter((spec) => spec === "check-green" || spec.label === "hidden-test") };
+  // A shell that exports the variable (Claude Code's does) hides the hijack, so test without it.
+  const saved = process.env.NoDefaultCurrentDirectoryInExePath;
+  delete process.env.NoDefaultCurrentDirectoryInExePath;
+  try {
+    const result = grade(root, [], task);
+    assert.equal(result["hidden-test"].pass, false, result["hidden-test"].detail);
+    assert.equal(result["check-green"].pass, false, result["check-green"].detail);
+  } finally {
+    if (saved !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = saved;
+  }
+  assert.equal(fixtureEnv().NoDefaultCurrentDirectoryInExePath, "1");
+});
