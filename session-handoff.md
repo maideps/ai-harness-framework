@@ -2,36 +2,36 @@
 
 ## Current Objective
 
-- Goal: New adopters ignore .env, so lanes copy it (feat-061).
-- Current status: feat-061 is passing; feat-062..064 are planned (declared in PR #85); no active feature.
-- Branch / commit: `feat/feat-061-env-ignore`
+- Goal: harness-upgrade --apply-scripts moves a shipped check chain to check-full (feat-062).
+- Current status: feat-061 merged (PR #86); feat-062 passing; feat-063 and feat-064 planned; no active feature.
+- Branch / commit: `feat/feat-062-apply-scripts`
 
 ## Completed This Session
 
-- [x] Declared feat-061..064 (PR #85, merged).
-- [x] `templates/gitignore` ignores `.env` and `.env.*` except `.env.example`.
-- [x] `harness-upgrade` reports an adopter whose git does not ignore `.env`, with the lines to add.
+- [x] Merged PR #86 (feat-061).
+- [x] `harness-upgrade --apply-scripts` moves a shipped `check` chain to `check-full` with a one-line textual edit, parsed back and backed up.
+- [x] A customised `check` gets the two lines to write; no duplicate check-full suggestion.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=feat-061` (upgrade, runner) and create-harness self-tests | PASS | 3 + 21 tests |
+| Upgrade tests | `node --test .harness/selftest/harness-upgrade.selftest.mjs` | PASS | 25 tests |
 | Full verification | `npm run check` | PASS | |
-| Feature gate | `npm run verify-feature -- feat-061` | PASS | Bound evidence on 6697308; 287 self-tests |
+| Feature gate | `npm run verify-feature -- feat-062` | PASS | Bound evidence on 47bdef7; 291 self-tests |
 
 ## Files Changed
 
-- `templates/gitignore`, `scripts/harness-upgrade.mjs`, `.harness/selftest/`
+- `scripts/harness-upgrade.mjs`, `.harness/selftest/harness-upgrade.selftest.mjs`
 - `DECISIONS.md`, `README.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`
 
 ## Decisions Made
 
-- D-067 gained a line: the shipped gitignore ignores `.env`; upgrades report adopters that do not.
+- D-071: harness-upgrade edits package.json only to move a shipped check chain, behind `--apply-scripts`.
 
 ## Blockers / Risks
 
-- `.env.*` also ignores files some projects commit on purpose; they add a negation.
+- A one-line package.json or a chain differing by a space is not edited; the two lines are printed.
 
 ## Next Session Startup
 
@@ -41,4 +41,4 @@
 
 ## Recommended Next Step
 
-- Merge this PR, then feat-062, feat-063, feat-064 in that order.
+- Merge this PR, then feat-063, then feat-064.

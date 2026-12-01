@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-01T00:14:30.999Z\",\"commit\":\"47bdef7\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":997,\"log\":\".harness/logs/feat-062/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":151964,\"log\":\".harness/logs/feat-062/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":370918,\"log\":\".harness/logs/feat-062/03-layer-3-system-confirmation.log\"}]}",
+  "clarifications": [
+    {
+      "question": "Which check chains count as shipped by the harness?",
+      "answer": "Exactly two strings: the chain before feat-040 (npm run lint && npm run typecheck && npm run test && npm run build && npm run e2e && npm run verify-all && npm run quality) and the same chain with npm run check-arch right after npm run lint, which is what this repository shipped from feat-040 until feat-056. Any other value, including extra whitespace or added steps, is customised.",
+      "source": "scripts/adoption-matrix.mjs"
+    },
+    {
+      "question": "How is package.json edited without reformatting it?",
+      "answer": "As text: the line holding the check script is replaced by a check line with the runner command and a check-full line with the old chain, both with that line's indentation, keeping its trailing comma on the last of the two and the file's line ending. The result is parsed back; if the scripts are not exactly what was planned, nothing is written and the two lines are printed for a manual edit instead.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How is package.json backed up, and what does the report say?",
+      "answer": "When --apply-scripts will write, package.json is added to the backup the upgrade already takes before writing (createBackup's extra paths), so harness-backup restore brings it back. report.checkFull is null when nothing applies, or { kind: apply | manual, chain, applied }. The missing-scripts list leaves out check-full whenever report.checkFull covers it, so the output never gives two different instructions.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "When does the migration not apply at all?",
+      "answer": "No package.json, no check script, an existing check-full script, or a check that already runs node scripts/framework-check.mjs check: report.checkFull is null and nothing about it is printed.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "What do --dry-run and an unknown option do?",
+      "answer": "--dry-run --apply-scripts prints the planned change and writes nothing, like every other dry-run line. Unknown options still fail with the usage line, which now names --apply-scripts.",
+      "source": "scripts/harness-upgrade.mjs"
+    }
+  ]
+}
