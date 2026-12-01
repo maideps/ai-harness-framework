@@ -21,7 +21,7 @@ The agent that wrote a change shares its blind spots: it reads its own diff thro
 3. Hand that output, and nothing else from your conversation, to a reviewer that did not write the change: start a new agent session, spawn a subagent with the brief as its whole prompt, or ask a person. Do not summarize the change for them or say what you think is right; the brief is the point.
 4. Settle every finding the reviewer wrote. Fix it and commit, then mark it `[fixed <commit>]`; or keep the code and mark it `[accepted: <reason>]`. Do not delete a finding. A fix that changes what done means is not a review fix: stop and ask for the feature's `behavior` to be edited.
 5. For each mistake the review found, make it impossible to repeat: a `forbid` rule in `.harness/arch-rules.json` when a pattern describes it, otherwise a test or a lint check. Record each one in the session note's "Mistakes caught".
-6. Run `npm run verify-feature -- <id>`. It refuses while `.harness/reviews/<id>.md` is missing, malformed, or has an `[open]` finding, or a `[fixed]` commit that does not exist. Commit the review file with the state shard: it is bookkeeping, like the shard, so `evidence-check` accepts it after the evidence commit.
+6. Run `npm run verify-feature -- <id>`. It refuses while `.harness/reviews/<id>.md` is missing, malformed, or has an `[open]` finding, or a `[fixed]` commit that does not exist. Commit the review file with the state shard: it is bookkeeping, like the shard, so `evidence-check` accepts it after the evidence commit, and requires it on the pull request: a feature that passed with a review fails `evidence-check` while its review is not committed or has a finding open again.
 
 `--skip-review` on verify-feature exists for a person who decides a change does not need a review. It records `review: skipped` in the evidence, and the session brief shows it. An agent does not skip on its own.
 
@@ -42,7 +42,7 @@ The agent that wrote a change shares its blind spots: it reads its own diff thro
    - [open] scripts/app.mjs:42 — the empty list returns 1, the behavior says 0
    ```
 
-   `Reviewer:` is `fresh session`, `subagent` or `person` (free text may follow). Each finding is a list item marked `[open]`, with the file and line, what is wrong and why. With nothing to report, the section is the single line `none`. Say what you did not verify as a finding too, so the author decides it instead of nobody.
+   `Reviewer:` is `fresh session`, `subagent` or `person`, optionally followed by free text after a dash (`person — the maintainer`). Every list item in the section is a finding, whatever its marker or indent, and starts with `[open]`, followed by the file and line, what is wrong and why. With nothing to report, the section is the single line `none`, on its own. Say what you did not verify as a finding too, so the author decides it instead of nobody.
 
 ## Rules
 

@@ -2559,6 +2559,15 @@ function evidenceCheck(args) {
         `${feature.id}: changed after its evidence commit ${evidence.commit} — ${rerun}:\n${code.map((file) => `         ${file}`).join("\n")}`,
       );
     }
+    // The review the gate checked is committed with the feature, still settled (feat-066).
+    // Evidence from before feat-066 has no review field; review: skipped was a person's call.
+    if (evidence.review && typeof evidence.review === "object") {
+      const file = reviewPath(feature.id);
+      const text = gitCapture(["show", `HEAD:./${file}`]);
+      const unsettled = text === null ? null : unsettledReview(file, parseReview(text));
+      if (text === null) problems.push(`${feature.id}: ${file} is not committed — commit the review with the feature`);
+      else if (unsettled) problems.push(`${feature.id}: ${unsettled.map((line) => line.trim()).join(" ")}`);
+    }
   }
   if (problems.length > 0) {
     fail(`evidence does not match the code this branch merges:\n       ${problems.join("\n       ")}`);
@@ -2588,14 +2597,16 @@ function reviewPath(featureId) {
 }
 
 // A review file's reviewer, its findings ({ status, commit, reason, text, line }) and the shape
-// problems that make it invalid. Findings are the list items of its "## Findings" section, each
-// marked [fixed <commit>], [accepted: <reason>] or [open]; a section with no items says none.
+// problems that make it invalid. Findings are the list items of its "## Findings" section (any
+// marker, any indent: a list item never escapes the check), each marked exactly [fixed <commit>],
+// [accepted: <reason>] or [open]; a section with no items is the single line none.
 function parseReview(text) {
   const lines = normalizeEol(text).split("\n");
   const problems = [];
   const reviewerLine = lines.find((line) => /^Reviewer:/i.test(line));
   const reviewerValue = reviewerLine ? reviewerLine.slice("Reviewer:".length).trim().toLowerCase() : "";
-  const reviewer = REVIEWER_KINDS.find((kind) => reviewerValue === kind || new RegExp(`^${kind}\\b`).test(reviewerValue)) ?? null;
+  // The kind alone, or followed by free text after a dash: "person — the maintainer".
+  const reviewer = REVIEWER_KINDS.find((kind) => reviewerValue === kind || new RegExp(`^${kind}\\s+[—–-]\\s`).test(reviewerValue)) ?? null;
   if (!reviewerLine) problems.push(`no "Reviewer: <${REVIEWER_KINDS.join("|")}>" line`);
   else if (!reviewer) problems.push(`reviewer "${reviewerLine.slice("Reviewer:".length).trim()}" is not one of: ${REVIEWER_KINDS.join(", ")}`);
 
@@ -2607,32 +2618,41 @@ function parseReview(text) {
   }
   let end = lines.findIndex((line, index) => index > start && /^#{1,2}\s/.test(line));
   if (end === -1) end = lines.length;
-  let saysNone = false;
+  let noneLine = 0;
   for (let index = start + 1; index < end; index += 1) {
-    const line = lines[index];
-    if (/^(?:[-*]\s+)?none\.?$/i.test(line.trim())) {
-      saysNone = true;
+    const item = lines[index].match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/);
+    const content = (item ? item[1] : lines[index]).trim();
+    if (/^none\.?$/i.test(content)) {
+      noneLine = index + 1;
       continue;
     }
-    if (!/^[-*]\s+/.test(line)) continue; // blank lines, prose and indented continuation lines
-    const match = line.match(/^[-*]\s+\[(fixed|accepted|open)(?::?\s*([^\]]*))?\]\s*(.*)$/i);
-    if (!match) {
+    if (!item) continue; // blank lines, prose and continuation lines that are not list items
+    const fixed = content.match(/^\[fixed\s+([^\]\s]+)\]\s*(.*)$/i);
+    const accepted = content.match(/^\[accepted:\s*([^\]]*)\]\s*(.*)$/i);
+    const open = content.match(/^\[open\]\s*(.*)$/i);
+    const finding = { line: index + 1 };
+    if (fixed) {
+      Object.assign(finding, { status: "fixed", commit: fixed[1], text: fixed[2].trim() });
+      if (!/^[0-9a-f]{7,40}$/i.test(fixed[1])) problems.push(`line ${index + 1}: [fixed] needs the commit that fixed it, as [fixed <commit>]`);
+    } else if (accepted) {
+      Object.assign(finding, { status: "accepted", reason: accepted[1].trim(), text: accepted[2].trim() });
+      if (!finding.reason) problems.push(`line ${index + 1}: [accepted] needs the reason, as [accepted: <reason>]`);
+    } else if (open) {
+      Object.assign(finding, { status: "open", text: open[1].trim() });
+    } else if (/^\[fixed\]/i.test(content)) {
+      problems.push(`line ${index + 1}: [fixed] needs the commit that fixed it, as [fixed <commit>]`);
+      continue;
+    } else if (/^\[accepted\b/i.test(content)) {
+      problems.push(`line ${index + 1}: [accepted] needs the reason, as [accepted: <reason>]`);
+      continue;
+    } else {
       problems.push(`line ${index + 1}: a finding starts with [fixed <commit>], [accepted: <reason>] or [open]`);
       continue;
     }
-    const status = match[1].toLowerCase();
-    const argument = (match[2] ?? "").trim();
-    const finding = { status, text: match[3].trim(), line: index + 1 };
-    if (status === "fixed") {
-      if (!/^[0-9a-f]{7,40}$/i.test(argument)) problems.push(`line ${index + 1}: [fixed] needs the commit that fixed it, as [fixed <commit>]`);
-      finding.commit = argument;
-    } else if (status === "accepted") {
-      if (!argument) problems.push(`line ${index + 1}: [accepted] needs the reason, as [accepted: <reason>]`);
-      finding.reason = argument;
-    }
     findings.push(finding);
   }
-  if (findings.length === 0 && !saysNone) problems.push('"## Findings" lists no finding: list them, or write the single line none');
+  if (noneLine && findings.length > 0) problems.push(`line ${noneLine}: none stands alone; a review with findings does not also say none`);
+  if (findings.length === 0 && !noneLine && !problems.some((problem) => problem.startsWith("line "))) problems.push('"## Findings" lists no finding: list them, or write the single line none');
   return { reviewer, findings, problems };
 }
 
@@ -2651,11 +2671,17 @@ function ensureReviewFiles() {
   if (files.length > 0) pass(`Review files are well-formed (${files.length})`);
 }
 
-// Why the gate refuses a feature's review, as lines to print, or null when it may pass.
-function reviewGateProblem(featureId) {
+// The feature's review as the gate reads it, and why it refuses (lines to print) or null.
+function reviewGate(featureId) {
   const file = reviewPath(featureId);
-  if (!existsSync(file)) return [`${file} is missing — ${featureId} has not been reviewed by a context that did not write it`];
+  if (!existsSync(file)) return { problem: [`${file} is missing — ${featureId} has not been reviewed by a context that did not write it`], review: null };
   const review = parseReview(readText(file));
+  return { problem: unsettledReview(file, review), review };
+}
+
+// Why a parsed review does not let its feature pass (malformed, an open finding, a fixed commit
+// that does not exist), as lines to print, or null when every finding is settled.
+function unsettledReview(file, review) {
   if (review.problems.length > 0) return [`${file} is not a valid review:`, ...review.problems.map((problem) => `  ${problem}`)];
   const inGit = isGitRepo();
   const unresolved = review.findings.filter((finding) => {
@@ -2722,16 +2748,17 @@ function reviewBrief(featureId) {
     `[accepted: <reason>]; verify-feature refuses ${featureId} while ${file} is missing or a finding is open.`,
     "",
   );
-  const found = isGitRepo() ? findDefaultBase() : null;
+  const inGit = isGitRepo();
+  const uncommitted = inGit ? (uncommittedCodePaths() ?? []) : [];
+  if (uncommitted.length > 0) {
+    out.push(`NOTE: ${uncommitted.length} uncommitted change(s) are not in the diff below; the author commits them before the review:`);
+    for (const changed of uncommitted) out.push(`  ${changed}`);
+    out.push("");
+  }
+  const found = inGit ? findDefaultBase() : null;
   if (!found) {
-    out.push("## Diff", isGitRepo() ? "No default-branch base found (origin/HEAD, origin/master, origin/main, master, main): no diff to show." : "Not a git repository: no diff to show.");
+    out.push("## Diff", inGit ? "No default-branch base found (origin/HEAD, origin/master, origin/main, master, main): no diff to show." : "Not a git repository: no diff to show.");
   } else {
-    const uncommitted = uncommittedCodePaths() ?? [];
-    if (uncommitted.length > 0) {
-      out.push(`NOTE: ${uncommitted.length} uncommitted change(s) are not in the diff below; the author commits them before the review:`);
-      for (const changed of uncommitted) out.push(`  ${changed}`);
-      out.push("");
-    }
     const diff = spawnSync("git", ["diff", "--relative", `${found.base}..HEAD`], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     if (diff.error || (diff.status ?? 1) !== 0) fail(`review: git diff failed: ${(diff.stderr ?? diff.error?.message ?? "").trim()}`);
     out.push(`## Diff (git diff ${found.base.slice(0, 7)}..HEAD — the merge-base with ${found.ref})`);
@@ -2866,7 +2893,8 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   }
 
   // A context that did not write the change reviewed it (feat-066, D-075).
-  const reviewProblem = skipReview ? null : reviewGateProblem(featureId);
+  // The parsed review is kept for the evidence: a layer may rewrite the bookkeeping file later.
+  const { problem: reviewProblem, review: checkedReview } = skipReview ? { problem: null, review: null } : reviewGate(featureId);
   if (reviewProblem) {
     console.log(`[FAIL] ${reviewProblem[0]}`);
     for (const line of reviewProblem.slice(1)) console.log(`       ${line}`);
@@ -3031,7 +3059,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     bound,
     checksHash: featureChecksHash(feature),
     layers: layerResults,
-    review: skipReview ? "skipped" : { file: reviewPath(featureId), reviewer: parseReview(readText(reviewPath(featureId))).reviewer },
+    review: skipReview ? "skipped" : { file: reviewPath(featureId), reviewer: checkedReview.reviewer },
   });
   if (skipReview) console.log("Note: no fresh-context review — evidence records review: skipped (--skip-review), and the session brief shows it");
   recordFeaturePass(featureId, evidence);

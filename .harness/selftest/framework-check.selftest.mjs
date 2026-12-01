@@ -4440,6 +4440,82 @@ test("evidence-check: a review file committed after the evidence commit is bookk
   }
 });
 
+test("verify-feature: an open finding in a numbered, + or nested list item still refuses (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: subagent\n\n## Findings\n\n1. [open] numbered\n+ [open] plus\n- [accepted: declared] top\n  - [open] nested\n");
+    const result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /has 3 open finding\(s\)/);
+    assert.match(result.stdout, /line 5: numbered\n\s+line 6: plus\n\s+line 8: nested/);
+    assert.equal(readEvidence(root).state, "active");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-feature: the evidence records the review the gate checked, even if a layer deletes the file (feat-066)", () => {
+  const { root } = reviewFixture();
+  try {
+    const declarations = JSON.parse(readFileSync(path.join(root, "feature_list.json"), "utf8"));
+    declarations.features[0].layers = [{ label: "L", cmd: `${NODE} -e "require('fs').rmSync('.harness/reviews/feat-001.md')"`, repair: "r" }];
+    writeDeclarations(root, declarations.features);
+    commitAll(root, "a layer that deletes the review");
+    write(root, ".harness/reviews/feat-001.md", SETTLED_REVIEW);
+    const result = run(root, "verify-feature", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.deepEqual(readEvidence(root).evidence.review, { file: ".harness/reviews/feat-001.md", reviewer: "subagent" });
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("evidence-check: a reviewed feature's review must be committed and still settled at HEAD (feat-066)", () => {
+  const { root, codeCommit } = reviewFixture();
+  const reviewedEvidence = JSON.stringify({ summary: "All verification layers passed", commit: codeCommit, bound: true, checksHash: "x", layers: [], review: { file: ".harness/reviews/feat-001.md", reviewer: "subagent" } });
+  try {
+    write(root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: reviewedEvidence }, null, 2)}\n`);
+    commitAll(root, "record evidence without the review");
+    let result = run(root, "evidence-check");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, /feat-001: \.harness\/reviews\/feat-001\.md is not committed — commit the review with the feature/);
+
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: subagent\n\n## Findings\n\n- [open] reopened after the gate\n");
+    commitAll(root, "reopen a finding");
+    result = run(root, "evidence-check");
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, /feat-001: \.harness\/reviews\/feat-001\.md has 1 open finding\(s\)/);
+
+    write(root, ".harness/reviews/feat-001.md", `Reviewer: subagent\n\n## Findings\n\n- [fixed ${codeCommit}] settled\n`);
+    commitAll(root, "settle it");
+    result = run(root, "evidence-check");
+    assert.equal(result.exit, 0, result.output);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("review: outside git, or with no default-branch base, prints the brief and says why there is no diff (feat-066)", () => {
+  const noGit = splitFeatureFixture([evidenceFeature({ state: "active" })]);
+  const { root: noBase } = reviewFixture();
+  try {
+    let result = run(noGit, "review", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /## Declared behavior/);
+    assert.match(result.stdout, /## Diff\nNot a git repository: no diff to show\./);
+
+    git(noBase, "branch", "-q", "-m", "master", "trunk");
+    write(noBase, "src/later.js", "export const y = 2;\n");
+    result = run(noBase, "review", ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /NOTE: 1 uncommitted change\(s\) are not in the diff below[^\n]*\n  src\/later\.js/);
+    assert.match(result.stdout, /## Diff\nNo default-branch base found/);
+  } finally {
+    cleanup(noGit);
+    cleanup(noBase);
+  }
+});
+
 test("lint: review files must name a reviewer, list findings with a mark or say none, and name a declared feature (feat-066)", () => {
   const root = splitFeatureFixture([evidenceFeature()]);
   try {
@@ -4456,6 +4532,14 @@ test("lint: review files must name a reviewer, list findings with a mark or say 
       ["Reviewer: subagent\n\n## Findings\n\n- [fixed] it\n", /line 5: \[fixed\] needs the commit/],
       ["Reviewer: subagent\n\n## Findings\n\n- [accepted] it\n", /line 5: \[accepted\] needs the reason/],
       ["Reviewer: subagent\n\n## Findings\n\n- [maybe] it\n", /line 5: a finding starts with/],
+      // Shapes the review's own fresh-context reviewer found the first parser let through.
+      ["Reviewer: subagent\n\n## Findings\n\n1. looks fine\n", /line 5: a finding starts with/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [openly] x\n", /line 5: a finding starts with/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [open: soon] x\n", /line 5: a finding starts with/],
+      ["Reviewer: subagent\n\n## Findings\n\n- [accepted fine] x\n", /line 5: \[accepted\] needs the reason/],
+      ["Reviewer: subagent\n\n## Findings\n\nnone\n- [open] x\n", /line 5: none stands alone/],
+      ["Reviewer: subagent-of-the-author\n\n## Findings\n\nnone\n", /reviewer "subagent-of-the-author" is not one of/],
+      ["Reviewer: person who skimmed it\n\n## Findings\n\nnone\n", /reviewer "person who skimmed it" is not one of/],
     ];
     for (const [text, message] of cases) {
       write(root, ".harness/reviews/feat-001.md", text);

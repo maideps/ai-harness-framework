@@ -29,7 +29,7 @@
     },
     {
       "question": "Which files does the change touch, and which stay untouched?",
-      "answer": "scripts/framework-check.mjs (review mode, gate, lint, brief, bookkeeping), Makefile, package.json, docs/HARNESS.md (generated), AGENTS.md, skills/review/SKILL.md, skills/feature-cycle/SKILL.md, docs/USAGE.md and templates/docs/USAGE.md, DECISIONS.md, .harness/manifest.json, the runner tests, and the fixtures that run verify-feature (scripts/adoption-matrix.mjs, evals/lib/fixture.mjs) which now need a review file. feature_list.json declarations and npm run pr stay untouched.",
+      "answer": "scripts/framework-check.mjs (review mode, gate, lint, brief, bookkeeping), Makefile, package.json, docs/HARNESS.md (generated), AGENTS.md, skills/review/SKILL.md, skills/feature-cycle/SKILL.md, docs/USAGE.md and templates/docs/USAGE.md, DECISIONS.md, .harness/manifest.json, the runner tests, and the fixtures that run verify-feature (scripts/adoption-matrix.mjs, evals/lib/fixture.mjs, evals/graders.test.mjs) which now need a review file. Because the manifest's instance paths must exist (check-arch), .harness/reviews/ ships with a .gitkeep: scripts/create-harness.mjs creates it, scripts/harness-upgrade.mjs backfills it next to .harness/trails/.gitkeep (with its test in .harness/selftest/harness-upgrade.selftest.mjs), and docs/ARCHITECTURE.md lists the new instance path. README.md describes the review step. feature_list.json declarations and npm run pr stay untouched. (Corrected after the fresh-context review.)",
       "source": "AGENTS.md"
     },
     {
