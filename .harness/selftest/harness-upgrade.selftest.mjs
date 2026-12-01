@@ -240,6 +240,30 @@ test("harness-upgrade CLI: --dry-run prints the plan and writes nothing; an unkn
   }
 });
 
+test("harness-upgrade: refuses a directory that does not exist or never adopted the harness, and writes nothing (#110)", () => {
+  const parent = tempDir();
+  const cli = (args) => spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), ...args], { encoding: "utf8" });
+  try {
+    const typo = path.join(parent, "typo-dir");
+    const missing = cli([typo]);
+    assert.equal(missing.status, 1, missing.stdout);
+    assert.match(missing.stderr, /does not exist\. Adopt a project first with: node scripts\/create-harness\.mjs/);
+    assert.ok(!existsSync(typo), "a typo must not become a directory full of framework files");
+
+    const project = path.join(parent, "project");
+    write(project, "AGENTS.md", "# Our own agent rules\n");
+    for (const args of [[project], [project, "--dry-run"]]) {
+      const result = cli(args);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /has no \.harness\/manifest\.json, so it never adopted the harness\. Adopt a project first with: node scripts\/create-harness\.mjs/);
+    }
+    assert.deepEqual(snapshotTree(project), { "AGENTS.md": "# Our own agent rules\n" });
+    assert.throws(() => upgrade(project), /never adopted the harness/);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 // feat-031 (D-042): older harnesses wrote .claude/settings.json as {}. That placeholder was
 // never customised, so an upgrade replaces it; anything else is the adopter's.
 test("harness-upgrade: replaces an untouched {} .claude/settings.json and reports it", () => {

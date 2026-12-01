@@ -365,7 +365,13 @@ function shippedSkillSurfaces() {
 
 // `dryRun` computes the same plan and report without writing anything, backups included
 // (feat-032). A real run applies exactly the plan it reports.
+// A directory without .harness/manifest.json never adopted the harness (or is a typo): upgrading
+// it would fill it with the framework, or overwrite a project's own AGENTS.md, so it is refused (#110).
 export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
+  if (!existsSync(path.join(root, ".harness", "manifest.json"))) {
+    const problem = existsSync(root) ? "has no .harness/manifest.json, so it never adopted the harness" : "does not exist";
+    throw new Error(`${root} ${problem}. Adopt a project first with: node scripts/create-harness.mjs <dir>`);
+  }
   const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
   report.migrated = planLegacySelfTests(root);
@@ -456,7 +462,13 @@ function main() {
   const root = path.resolve(target);
   const dryRun = args.includes("--dry-run");
   const applyScripts = args.includes("--apply-scripts");
-  const report = upgrade(root, { dryRun, applyScripts });
+  let report;
+  try {
+    report = upgrade(root, { dryRun, applyScripts });
+  } catch (err) {
+    console.error(`harness-upgrade: ${err.message}`);
+    process.exit(1);
+  }
   console.log(`=== harness-upgrade: ${root}${dryRun ? " (dry run: nothing was written)" : ""} ===`);
   if (dryRun) {
     console.log("  Backup: none (dry run)");
