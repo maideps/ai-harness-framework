@@ -290,6 +290,55 @@ export function checkChainsWithoutArch(root) {
   return lacking;
 }
 
+// ---- Moving a shipped check chain to check-full (feat-062, D-071) ---------------------
+// Since feat-056 npm run check is the runner's scoping mode and the full chain is check-full.
+// package.json is adopter-owned, so an older adopter keeps its unscoped chain. With
+// --apply-scripts the upgrade edits it, but only when check is exactly a chain the harness
+// shipped: a customised one is reported with the two lines to write by hand.
+export const SHIPPED_CHECK_CHAINS = [
+  "npm run lint && npm run typecheck && npm run test && npm run build && npm run e2e && npm run verify-all && npm run quality",
+  "npm run lint && npm run check-arch && npm run typecheck && npm run test && npm run build && npm run e2e && npm run verify-all && npm run quality",
+];
+export const RUNNER_CHECK = "node scripts/framework-check.mjs check";
+
+// null when nothing applies; otherwise { kind: "apply" | "manual", chain }.
+export function planCheckFullMigration(root) {
+  let scripts;
+  try {
+    scripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts;
+  } catch {
+    return null;
+  }
+  if (!scripts || typeof scripts.check !== "string" || "check-full" in scripts || scripts.check === RUNNER_CHECK) return null;
+  return { kind: SHIPPED_CHECK_CHAINS.includes(scripts.check) ? "apply" : "manual", chain: scripts.check };
+}
+
+// The edited package.json text, or null when the edit cannot be made exactly.
+export function checkFullMigrationText(text, chain) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const index = lines.findIndex((line) => {
+    const match = /^(\s*)"check"\s*:\s*("(?:[^"\\]|\\.)*")\s*(,?)\s*$/.exec(line);
+    if (!match) return false;
+    try {
+      return JSON.parse(match[2]) === chain;
+    } catch {
+      return false;
+    }
+  });
+  if (index === -1) return null;
+  const [, indent, , comma] = /^(\s*)"check"\s*:\s*("(?:[^"\\]|\\.)*")\s*(,?)\s*$/.exec(lines[index]);
+  lines.splice(index, 1, `${indent}"check": ${JSON.stringify(RUNNER_CHECK)},`, `${indent}"check-full": ${JSON.stringify(chain)}${comma}`);
+  const edited = lines.join(eol);
+  try {
+    const scripts = JSON.parse(edited).scripts ?? {};
+    if (scripts.check !== RUNNER_CHECK || scripts["check-full"] !== chain) return null;
+  } catch {
+    return null;
+  }
+  return edited;
+}
+
 // .gitignore is adopter-owned, so the upgrade never edits it. Since feat-061 new adopters ignore
 // .env (lanes copy an ignored .env, feat-057); report an existing adopter whose git does not,
 // with the lines to add. Outside a git repository there is nothing to ask.
@@ -315,7 +364,7 @@ function shippedSkillSurfaces() {
 
 // `dryRun` computes the same plan and report without writing anything, backups included
 // (feat-032). A real run applies exactly the plan it reports.
-export function upgrade(root, { dryRun = false } = {}) {
+export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
   report.migrated = planLegacySelfTests(root);
@@ -344,13 +393,15 @@ export function upgrade(root, { dryRun = false } = {}) {
   // safety net independent of git, for a dirty tree or a mustNotEdit file an
   // adopter edited against policy (feat-012, backups live in
   // .harness/backups/, gitignored).
+  const checkFull = planCheckFullMigration(root);
+  const editsPackageJson = applyScripts && checkFull?.kind === "apply";
   report.backup = dryRun
     ? { skipped: true, reason: "dry run" }
     : createBackup(
         root,
         [...MUST_NOT_EDIT_SURFACES, ...skills, "templates/", ".harness/manifest.json"],
         HARNESS_ROOT,
-        report.migrated.map(({ from }) => from),
+        [...report.migrated.map(({ from }) => from), ...(editsPackageJson ? ["package.json"] : [])],
       );
   if (!dryRun) {
     migrateLegacySelfTests(root, report.migrated);
@@ -367,7 +418,19 @@ export function upgrade(root, { dryRun = false } = {}) {
   report.preserved.push(
     `Makefile, package.json, init.sh, .harness/manifest.json project productRoots, .harness/arch-rules.json, project skills in skills/, docs/, README.md, the customisable templates (${keptTemplates.join(", ")}), all INSTANCE state`,
   );
-  report.missingScripts = missingHarnessScripts(root);
+  report.checkFull = checkFull ? { ...checkFull, applied: false } : null;
+  if (editsPackageJson && !dryRun) {
+    const file = path.join(root, "package.json");
+    const edited = checkFullMigrationText(readFileSync(file, "utf8"), checkFull.chain);
+    if (edited === null) {
+      report.checkFull.kind = "manual";
+    } else {
+      writeFileSync(file, edited, "utf8");
+      report.checkFull.applied = true;
+    }
+  }
+  // check-full is covered by report.checkFull whenever it applies: one instruction, not two.
+  report.missingScripts = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && report.checkFull));
   report.missingMakeTargets = missingMakeTargets(root);
   report.checkWithoutArch = checkChainsWithoutArch(root);
   report.envNotIgnored = envNotIgnored(root);
@@ -380,16 +443,17 @@ export function upgrade(root, { dryRun = false } = {}) {
 
 function main() {
   const args = process.argv.slice(2);
-  const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--dry-run");
+  const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--dry-run" && arg !== "--apply-scripts");
   const target = args.find((arg) => !arg.startsWith("--"));
   if (!target || unknown.length > 0) {
     if (unknown.length > 0) console.error(`unknown option ${unknown[0]}`);
-    console.error("usage: node scripts/harness-upgrade.mjs <adopter-dir> [--dry-run]");
+    console.error("usage: node scripts/harness-upgrade.mjs <adopter-dir> [--dry-run] [--apply-scripts]");
     process.exit(1);
   }
   const root = path.resolve(target);
   const dryRun = args.includes("--dry-run");
-  const report = upgrade(root, { dryRun });
+  const applyScripts = args.includes("--apply-scripts");
+  const report = upgrade(root, { dryRun, applyScripts });
   console.log(`=== harness-upgrade: ${root}${dryRun ? " (dry run: nothing was written)" : ""} ===`);
   if (dryRun) {
     console.log("  Backup: none (dry run)");
@@ -441,6 +505,24 @@ function main() {
   if (report.checkWithoutArch.length > 0) {
     console.log("  The full check now runs the architecture rules after lint (feat-040) — yours does not yet:");
     for (const { surface, fix } of report.checkWithoutArch) console.log(`    ${surface}: ${fix}`);
+  }
+  if (report.checkFull) {
+    const { kind, chain, applied } = report.checkFull;
+    const lines = [`"check": "${RUNNER_CHECK}",`, `"check-full": ${JSON.stringify(chain)},`];
+    if (applied) {
+      console.log("  package.json: moved your check chain to check-full and pointed check at the scoping runner mode (feat-056, feat-062).");
+    } else if (kind === "apply" && applyScripts && dryRun) {
+      console.log("  package.json: would move your check chain to check-full and point check at the scoping runner mode:");
+      for (const line of lines) console.log(`    ${line}`);
+    } else if (kind === "apply") {
+      console.log("  npm run check can now skip the slow layers for documentation-only changes (feat-056). Your check is a chain the");
+      console.log("  harness shipped: rerun with --apply-scripts to move it to check-full, or write these two scripts yourself:");
+      for (const line of lines) console.log(`    ${line}`);
+    } else {
+      console.log("  npm run check can now skip the slow layers for documentation-only changes (feat-056). Your check is customised,");
+      console.log("  so it is never edited automatically; to opt in, write these two scripts yourself:");
+      for (const line of lines) console.log(`    ${line}`);
+    }
   }
   if (report.envNotIgnored) {
     console.log("  Your .gitignore does not ignore .env, so lanes will not copy it and a commit could pick it up (feat-061). Add:");

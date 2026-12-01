@@ -5,13 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 import {
   checkChainsWithoutArch,
+  checkFullMigrationText,
   envNotIgnored,
   migrateLegacySelfTests,
   missingHarnessScripts,
   missingMakeTargets,
+  planCheckFullMigration,
   planLegacySelfTests,
   upgrade,
 } from "../../scripts/harness-upgrade.mjs";
@@ -458,3 +461,102 @@ test("harness-upgrade: says nothing about .env once it is ignored, or outside gi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ---- feat-062 (D-071): harness-upgrade moves a shipped check chain to check-full ----
+
+const SHIPPED = "npm run lint && npm run check-arch && npm run typecheck && npm run test && npm run build && npm run e2e && npm run verify-all && npm run quality";
+
+// An adopter whose package.json is written exactly as given (to check formatting survives).
+function scriptsAdopter(packageJsonText) {
+  const root = adopter();
+  writeFileSync(path.join(root, "package.json"), packageJsonText, "utf8");
+  return root;
+}
+
+const runUpgrade = (root, ...args) => {
+  const result = spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), root, ...args], { encoding: "utf8" });
+  return { exit: result.status ?? 1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+};
+
+test("harness-upgrade --apply-scripts: moves a shipped chain to check-full, keeps everything else, backs up package.json (feat-062)", () => {
+  const text = `{\n    "name": "adopter",\n    "scripts": {\n        "build": "tsc",\n        "check": ${JSON.stringify(SHIPPED)},\n        "zeta": "z"\n    },\n    "private": true\n}\n`;
+  const root = scriptsAdopter(text);
+  try {
+    const result = runUpgrade(root, "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /moved your check chain to check-full/);
+    const after = readFileSync(path.join(root, "package.json"), "utf8");
+    assert.equal(
+      after,
+      text.replace(`        "check": ${JSON.stringify(SHIPPED)},\n`, `        "check": "node scripts/framework-check.mjs check",\n        "check-full": ${JSON.stringify(SHIPPED)},\n`),
+      "only the check line changed; indentation, order and other keys are kept",
+    );
+    const backups = readdirSync(path.join(root, ".harness", "backups"));
+    assert.equal(backups.length, 1);
+    const saved = gunzipSync(readFileSync(path.join(root, ".harness", "backups", backups[0], "files", "package.json.gz"))).toString("utf8");
+    assert.equal(saved, text, "package.json was backed up before the edit");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: a customised check is never edited; the two lines are printed (feat-062)", () => {
+  const text = `{\n  "name": "adopter",\n  "scripts": {\n    "check": "npm run lint && npm run test && pytest"\n  }\n}\n`;
+  const root = scriptsAdopter(text);
+  try {
+    const result = runUpgrade(root, "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), text);
+    assert.match(result.output, /Your check is customised/);
+    assert.match(result.output, /"check": "node scripts\/framework-check\.mjs check",/);
+    assert.match(result.output, /"check-full": "npm run lint && npm run test && pytest",/);
+    assert.doesNotMatch(result.output, /^    "check-full": "npm run lint && npm run check-arch/m, "no second, contradictory check-full suggestion");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: without --apply-scripts or with --dry-run nothing is written; check-full already there is left alone (feat-062)", () => {
+  const text = `{\n  "scripts": {\n    "check": ${JSON.stringify(SHIPPED)}\n  }\n}\n`;
+  let root = scriptsAdopter(text);
+  try {
+    let result = runUpgrade(root);
+    assert.match(result.output, /rerun with --apply-scripts/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), text);
+    result = runUpgrade(root, "--dry-run", "--apply-scripts");
+    assert.match(result.output, /would move your check chain to check-full/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), text);
+    result = runUpgrade(root, "--apply-scripts");
+    assert.match(readFileSync(path.join(root, "package.json"), "utf8"), /"check-full": /);
+    assert.match(
+      readFileSync(path.join(root, "package.json"), "utf8"),
+      /"check": "node scripts\/framework-check\.mjs check",\n {4}"check-full": "[^"]*quality"\n {2}\}/,
+      "check gains a comma; check-full, now the last key, keeps none",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  const done = `{\n  "scripts": {\n    "check": "node scripts/framework-check.mjs check",\n    "check-full": ${JSON.stringify(SHIPPED)}\n  }\n}\n`;
+  root = scriptsAdopter(done);
+  try {
+    assert.equal(upgrade(root, { applyScripts: true }).checkFull, null);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), done);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkFullMigrationText: keeps CRLF line endings; refuses a check it cannot find exactly (feat-062)", () => {
+  const crlf = `{\r\n  "scripts": {\r\n    "check": ${JSON.stringify(SHIPPED)},\r\n    "x": "y"\r\n  }\r\n}\r\n`;
+  const edited = checkFullMigrationText(crlf, SHIPPED);
+  assert.ok(edited.includes(`    "check": "node scripts/framework-check.mjs check",\r\n    "check-full": ${JSON.stringify(SHIPPED)},\r\n`));
+  assert.ok(!/[^\r]\n/.test(edited), "every line still ends in CRLF");
+  assert.equal(checkFullMigrationText(`{"scripts":{"check":${JSON.stringify(SHIPPED)}}}`, SHIPPED), null, "a one-line file is not edited by guess");
+  assert.equal(planCheckFullMigration(scriptsAdopterRoot()), null);
+});
+
+function scriptsAdopterRoot() {
+  const root = adopter();
+  writeFileSync(path.join(root, "package.json"), "{\n  \"scripts\": {}\n}\n", "utf8");
+  return root;
+}
