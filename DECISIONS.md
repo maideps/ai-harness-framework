@@ -1138,3 +1138,19 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: an adopter on a shipped chain gets the scoped check with one flag; everyone else gets exact instructions.
 - Negative: a chain that differs by a single space from a shipped one counts as customised.
+
+### D-072: Adopters run an environment smoke test each session, the full harness suite on demand
+
+**Date:** 2026-11-30
+**Status:** accepted
+**Context:** D-040 moved the harness self-tests out of an adopter's check and into `./init.sh`, once per session. They have grown with the runner: measured in a freshly created adopter on 2026-11-30, `selftest` took 129 to 154 seconds, 136 of them in `framework-check.selftest.mjs` (lanes, hooks and gates against real git repositories), longer than an agent shell's default command timeout. feat-063 was first declared as shipping fewer test files, but the three framework-only files took 12 seconds in total and `node --test` runs files in parallel, so the session would barely have shortened; it was redeclared before activation.
+**Decision:**
+- A shipped `.harness/selftest/environment.smoke.mjs` checks what differs between machines: the Node version, git commits, worktree add and remove, a hook through `core.hooksPath`, LF state files, path handling, and the runner on a minimal fixture.
+- `selftest` runs the `*.smoke.mjs` files; `selftest --full` runs them and every `*.selftest.mjs`. `./init.sh` in an adopter runs the smoke test; this repository's test layer, and the adoption matrix's adopter run, keep the full suite; `harness-upgrade` tells adopters to run `--full` once after upgrading.
+- Measured in a freshly created adopter after the change: the smoke test takes 2.0 to 2.5 seconds; `selftest --full` about 166 seconds.
+**Alternatives considered:**
+- Stop shipping framework-only test files (the first declaration of feat-063) — rejected after measuring: it saves seconds of CPU and almost no wall time.
+- Make `framework-check.selftest.mjs` faster — not ruled out, but each of its tests exercises real git and stays valuable in CI; a smoke subset answers the per-session question without weakening them.
+**Consequences:**
+- Positive: a session starts in seconds again, and a broken environment still fails at session start.
+- Negative: a harness bug that only the full suite would catch in an adopter's environment surfaces at the next `--full` run (after an upgrade) or in the framework's own CI, not at every session start.

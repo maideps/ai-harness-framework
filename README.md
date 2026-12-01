@@ -78,7 +78,7 @@ PASS: Recorded passing evidence for feat-002
 Evidence recorded in .harness/state/feat-002.json
 ```
 
-The SKIP note comes from steps a new project hasn't set up yet: its own end-to-end tests, the optional multi-repo check and the opt-in quality gates. The harness reports them as skipped instead of counting them as passes. Its own self-tests run once per session from `./init.sh`, not on every check.
+The SKIP note comes from steps a new project hasn't set up yet: its own end-to-end tests, the optional multi-repo check and the opt-in quality gates. The harness reports them as skipped instead of counting them as passes. Its own tests are not part of every check either: `./init.sh` runs a two-second environment smoke test once per session, and `node scripts/framework-check.mjs selftest --full` runs the full harness suite on demand.
 
 ## Quick Start
 

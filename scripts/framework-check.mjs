@@ -1678,17 +1678,22 @@ function isFrameworkRepository() {
 // The harness's own unit tests (.harness/selftest/*.selftest.mjs, CORE). Files are enumerated and passed
 // explicitly: glob patterns in --test args are expanded by Node on Windows but passed
 // literally on Linux.
-function runSelfTests() {
+// The smoke test (*.smoke.mjs) checks what differs between machines in seconds; the full
+// suite adds every *.selftest.mjs (feat-063, D-072). An adopter's ./init.sh runs the smoke
+// test; this repository's test layer and `selftest --full` run both.
+function runSelfTests({ full = true } = {}) {
   const selfTestDir = path.join(".harness", "selftest");
+  const wanted = (name) => name.endsWith(".smoke.mjs") || (full && name.endsWith(".selftest.mjs"));
   const testFiles = existsSync(selfTestDir)
     ? readdirSync(selfTestDir)
-        .filter((name) => name.endsWith(".selftest.mjs"))
+        .filter(wanted)
         .map((name) => path.join(selfTestDir, name))
     : [];
   if (testFiles.length === 0) {
-    console.log("[SKIP] No harness self-tests found (.harness/selftest/*.selftest.mjs)");
+    console.log(`[SKIP] No harness self-tests found (.harness/selftest/${full ? "*.selftest.mjs, *.smoke.mjs" : "*.smoke.mjs"})`);
     return;
   }
+  console.log(full ? `Harness self-tests: full suite (${testFiles.length} files)` : `Harness self-tests: environment smoke test (${testFiles.length} file${testFiles.length === 1 ? "" : "s"}; selftest --full runs the whole suite)`);
   const result = spawnSync(process.execPath, ["--test", ...testFiles], { stdio: "inherit" });
   const exit = result.error ? 1 : (result.status ?? 1);
   if (exit !== 0) {
@@ -3559,8 +3564,8 @@ function runVerifyAll() {
 function runVerifyChain() {
   runProjectChain();
   if (!isFrameworkRepository()) {
-    console.log("--- Running: harness self-tests (node scripts/framework-check.mjs selftest) ---");
-    runSelfTests();
+    console.log("--- Running: harness environment smoke test (node scripts/framework-check.mjs selftest; --full for the whole suite) ---");
+    runSelfTests({ full: false });
   }
 }
 
@@ -3625,7 +3630,7 @@ function printHelp() {
   console.log("  vcr            check (architecture rules included) + record trail");
   console.log("  session-start  Record session start");
   console.log("  session-end    Record session end");
-  console.log("  selftest       Harness self-tests (the runner's unit tests); ./init.sh runs them in adopters");
+  console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
@@ -3690,7 +3695,7 @@ switch (mode) {
     // The runner's unit tests are this repository's product tests, so they run in Layer 2
     // here. An adopter runs them once per session from ./init.sh instead (feat-029, D-040).
     if (isFrameworkRepository()) {
-      runSelfTests();
+      runSelfTests({ full: true });
     } else {
       console.log(
         "NOTE: harness self-tests are not part of this layer in an adopting project — ./init.sh runs them once per session; node scripts/framework-check.mjs selftest runs them on demand",
@@ -3699,7 +3704,9 @@ switch (mode) {
     break;
   }
   case "selftest": {
-    runSelfTests();
+    const unknown = args.filter((arg) => arg !== "--full");
+    if (unknown.length > 0) fail(`unknown selftest option ${unknown[0]} (usage: node scripts/framework-check.mjs selftest [--full])`);
+    runSelfTests({ full: args.includes("--full") });
     break;
   }
   case "build": {

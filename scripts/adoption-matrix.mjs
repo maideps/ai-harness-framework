@@ -474,7 +474,7 @@ function runShippedSelfTests() {
   let root = "";
   try {
     root = buildAdopter("selftest", "node");
-    const result = spawnRunner(root, ["selftest"]);
+    const result = spawnRunner(root, ["selftest", "--full"]);
     const ok = result.exit === 0 && result.output.includes("PASS: Runner unit tests pass");
     if (!ok) {
       console.log(result.output

@@ -560,3 +560,15 @@ function scriptsAdopterRoot() {
   writeFileSync(path.join(root, "package.json"), "{\n  \"scripts\": {}\n}\n", "utf8");
   return root;
 }
+
+test("harness-upgrade: the closing line says to run the full harness self-tests once (feat-063)", () => {
+  const root = adopter();
+  try {
+    const cli = spawnSync(process.execPath, [path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), root], { encoding: "utf8" });
+    assert.equal(cli.status, 0, `${cli.stdout}${cli.stderr}`);
+    assert.match(cli.stdout, /Verify the upgraded repo: node scripts\/framework-check\.mjs selftest --full/);
+    assert.ok(existsSync(path.join(root, ".harness", "selftest", "environment.smoke.mjs")), "the smoke test ships with the self-tests");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

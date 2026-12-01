@@ -9,7 +9,7 @@ Before writing code:
 1. **Confirm working directory** with `pwd`
 2. **Read this file** completely
 3. **Read project docs** (`docs/ARCHITECTURE.md`, `docs/PRODUCT.md`, `docs/STANDARDS.md`, README)
-4. **Run `./init.sh`** to verify environment is healthy (it also runs the harness self-tests, once per session)
+4. **Run `./init.sh`** to verify environment is healthy (it also runs the harness's environment smoke test, once per session; `node scripts/framework-check.mjs selftest --full` runs the full harness suite)
 5. **Read the session brief** `./init.sh` prints at the end (or run `node scripts/framework-check.mjs brief`): the active feature, what can start next, stale evidence, and the last session's risks and next step. Open `feature_list.json` only for the features it names
 6. **Check for parallel work** — if more than one feature is `planned`, run `npm run lane-suggest` before picking just one. It is read-only; if it reports an independent set, propose that set (and the `parallel-lanes` skill's flow) to a human before defaulting to a single feature.
 7. **Review recent commits** with `git log --oneline -5`

@@ -538,7 +538,7 @@ function main() {
     return;
   }
   console.log(
-    "  Verify the upgraded repo: node scripts/framework-check.mjs selftest && npm run check && npm run check-arch",
+    "  Verify the upgraded repo: node scripts/framework-check.mjs selftest --full && npm run check && npm run check-arch",
   );
 }
 
