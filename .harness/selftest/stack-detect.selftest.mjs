@@ -220,6 +220,26 @@ test("resolveLayer: python lockfiles select uv and poetry runners", () => {
   }
 });
 
+// #114: the layers run through a shell, which is cmd.exe on Windows, and cmd.exe cannot run
+// ./gradlew. POSIX runs the wrapper through sh, so a missing exec bit does not matter either.
+test("jvm: the Gradle wrapper runs as gradlew.bat on Windows and through sh elsewhere (#114)", () => {
+  const windows = process.platform === "win32";
+  const expected = windows ? ".\\gradlew.bat test" : "sh ./gradlew test";
+  const root = fixture({ "build.gradle": "", gradlew: "", "gradlew.bat": "" });
+  assert.deepEqual(resolveLayer("jvm", "test", root), { cmd: expected, skip: "" });
+  assert.deepEqual(getVerifyChain(root), [{ cmd: expected, allowedExitCodes: [0] }]);
+  rmSync(root, { recursive: true, force: true });
+
+  const other = fixture({ "build.gradle.kts": "", [windows ? "gradlew" : "gradlew.bat"]: "" });
+  assert.equal(resolveLayer("jvm", "test", other).cmd, "");
+  assert.match(resolveLayer("jvm", "test", other).skip, windows ? /gradlew\.bat\) is not present/ : /gradlew\) is not present/);
+  rmSync(other, { recursive: true, force: true });
+
+  const maven = fixture({ "pom.xml": "" });
+  assert.deepEqual(getVerifyChain(maven), [{ cmd: "mvn test", allowedExitCodes: [0] }]);
+  rmSync(maven, { recursive: true, force: true });
+});
+
 // #113: the coverage preset must probe and run pytest-cov in the same environment as the
 // test layer, or a uv/Poetry/venv project SKIPs coverage (or runs it outside its environment).
 test("resolveQualityPreset: python coverage uses the uv, poetry and .venv runners (#113)", () => {
