@@ -111,6 +111,9 @@ function planTemplates(root, plan) {
 // templates when missing, as create-harness would; existing files are never touched, and
 // optional components (such as repositories/example) are not instance surfaces, so they are
 // never recreated. From then on the files are the adopter's.
+// Only files new since the adopter's manifest count: one its manifest already declared (in
+// `instance` or as a template target) and that is missing was deleted on purpose, so it stays
+// deleted. LICENSE is never created: the framework's MIT license is not the adopter's (#111).
 // Older harnesses wrote these instance files as empty placeholders. A file that still holds
 // exactly the placeholder was never customised, so it counts as missing (feat-031, D-042).
 export const PLACEHOLDER_INSTANCE_FILES = { ".claude/settings.json": "{}" };
@@ -124,15 +127,20 @@ function isPlaceholder(rel, dest) {
   }
 }
 
-function createMissingInstanceFiles(root, { dryRun = false } = {}) {
+function createMissingInstanceFiles(root, adopterManifest, { dryRun = false } = {}) {
   const manifest = readJson(path.join(HARNESS_ROOT, ".harness", "manifest.json")) ?? {};
   const instance = new Set(manifest.instance ?? []);
+  const declared = new Set([
+    ...(adopterManifest?.instance ?? []),
+    ...(adopterManifest?.templates ?? []).map((entry) => entry?.to),
+  ]);
   const created = [];
   for (const entry of manifest.templates ?? []) {
     if (!entry || typeof entry !== "object" || !entry.to || !instance.has(entry.to)) continue;
     const src = path.join(HARNESS_ROOT, entry.from);
     const dest = path.join(root, entry.to);
     if ((existsSync(dest) && !isPlaceholder(entry.to, dest)) || !existsSync(src)) continue;
+    if (!existsSync(dest) && (entry.to === "LICENSE" || declared.has(entry.to))) continue;
     if (!dryRun) {
       mkdirSync(path.dirname(dest), { recursive: true });
       copyFileSync(src, dest);
@@ -148,6 +156,8 @@ function createMissingInstanceFiles(root, { dryRun = false } = {}) {
 // that exists locally but vanishes on a fresh clone, failing check-arch there. Backfill it
 // exactly once, the same way create-harness does for a brand-new adopter. .harness/reviews/
 // (feat-066) is the same kind of folder and gets the same backfill.
+const GITKEEP_FOLDERS = ["trails", "reviews"];
+
 function ensureGitkeep(root, folder, { dryRun = false } = {}) {
   const dir = path.join(root, ".harness", folder);
   const gitkeep = path.join(dir, ".gitkeep");
@@ -402,13 +412,21 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   // .harness/backups/, gitignored).
   const checkFull = planCheckFullMigration(root);
   const editsPackageJson = applyScripts && checkFull?.kind === "apply";
+  // The adopter's manifest before upgradeManifest refreshes it decides which instance files are
+  // new. The files the upgrade creates go into the backup as absent ones, so a restore removes
+  // them (#111).
+  const adopterManifest = readJson(path.join(root, ".harness", "manifest.json"));
+  const toCreate = createMissingInstanceFiles(root, adopterManifest, { dryRun: true });
+  for (const folder of GITKEEP_FOLDERS) {
+    if (ensureGitkeep(root, folder, { dryRun: true })) toCreate.push(`.harness/${folder}/.gitkeep`);
+  }
   report.backup = dryRun
     ? { skipped: true, reason: "dry run" }
     : createBackup(
         root,
         [...MUST_NOT_EDIT_SURFACES, ...skills, "templates/", ".harness/manifest.json"],
         HARNESS_ROOT,
-        [...report.migrated.map(({ from }) => from), ...(editsPackageJson ? ["package.json"] : [])],
+        [...report.migrated.map(({ from }) => from), ...(editsPackageJson ? ["package.json"] : []), ...toCreate],
       );
   if (!dryRun) {
     migrateLegacySelfTests(root, report.migrated);
@@ -420,8 +438,8 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     }
   }
   if (upgradeManifest(root, { dryRun })) report.overwritten.push(".harness/manifest.json classification (tests/ added to productRoots)");
-  report.created = createMissingInstanceFiles(root, { dryRun });
-  for (const folder of ["trails", "reviews"]) {
+  report.created = createMissingInstanceFiles(root, adopterManifest, { dryRun });
+  for (const folder of GITKEEP_FOLDERS) {
     if (ensureGitkeep(root, folder, { dryRun })) report.created.push(`.harness/${folder}/.gitkeep`);
   }
   report.preserved.push(

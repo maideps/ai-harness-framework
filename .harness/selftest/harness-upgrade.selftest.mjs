@@ -18,6 +18,7 @@ import {
   planLegacySelfTests,
   upgrade,
 } from "../../scripts/harness-upgrade.mjs";
+import { restoreBackup } from "../../scripts/harness-backup.mjs";
 
 // These tests also run inside adopters (.harness/selftest/ is CORE), where the harness root is the adopter
 // itself: they compare against whatever harness root they run in, never against fixed content.
@@ -152,6 +153,36 @@ test("harness-upgrade: creates missing instance files from templates, never over
     assert.equal(readFileSync(path.join(root, "LICENSE"), "utf8"), "Copyright (c) Adopter\n");
     assert.ok(!report.created.includes("LICENSE"));
     assert.ok(!report.created.some((file) => file.startsWith("repositories/")), JSON.stringify(report.created));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// #111: a missing instance file the adopter's manifest already declared was deleted on purpose.
+test("harness-upgrade: creates only instance files new since the adopter's manifest, never LICENSE, and restore removes them (#111)", () => {
+  const ours = JSON.parse(harnessFile(".harness/manifest.json"));
+  const root = adopter(); // no LICENSE, and its manifest does not declare one
+  const manifestPath = path.join(root, ".harness/manifest.json");
+  const theirs = JSON.parse(readFileSync(manifestPath, "utf8"));
+  theirs.instance = ["README.md", "docs/OBSERVABILITY.md"];
+  theirs.templates = [{ from: "templates/nvmrc", to: ".nvmrc" }];
+  writeFileSync(manifestPath, `${JSON.stringify(theirs, null, 2)}\n`);
+  try {
+    const report = upgrade(root);
+    for (const file of ["LICENSE", ".nvmrc", "docs/OBSERVABILITY.md"]) {
+      assert.ok(!report.created.includes(file), JSON.stringify(report.created));
+      assert.ok(!existsSync(path.join(root, file)), `${file} must stay deleted`);
+    }
+    if (ours.instance.includes(".gitattributes") && ours.templates.some((entry) => entry.to === ".gitattributes")) {
+      assert.ok(report.created.includes(".gitattributes"), "a file new since the adopter's manifest is still created");
+    }
+    assert.ok(report.created.length > 0, JSON.stringify(report.created));
+    const backup = JSON.parse(readFileSync(path.join(root, ".harness", "backups", report.backup.id, "manifest.json"), "utf8"));
+    for (const file of report.created) {
+      assert.ok(backup.files.some((entry) => entry.path === file && entry.existed === false), `${file} is not in the backup as absent`);
+    }
+    restoreBackup(root, report.backup.id);
+    for (const file of report.created) assert.ok(!existsSync(path.join(root, file)), `restore left ${file} in place`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
