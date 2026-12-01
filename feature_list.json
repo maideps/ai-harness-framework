@@ -1698,6 +1698,30 @@
           "repair": "Fix Layer 4: Eval graders and fixtures failures and rerun the layer command."
         }
       ]
+    },
+    {
+      "id": "feat-065",
+      "name": "Configurable autonomy policy and npm run pr",
+      "behavior": ".harness/autonomy.json declares how far an agent goes without asking: merge (ask or auto), continue (ask or next-feature) and stopFor, the cases where it always stops and asks (spend: anything that costs money or tokens, real evals included; redeclare: changing a feature's behavior or verification; gate-fails-twice; ci-fails-twice; destructive: deleting branches, data or history). templates/autonomy.json ships the safe default (merge ask, continue ask, all five stops) through the manifest's templates, placed only when missing; this repository's own copy sets merge auto and continue next-feature. Lint validates the file: known keys and values only, and spend and destructive can never be removed from stopFor. npm run pr (and make pr) pushes the current branch, refusing the default branch, opens a pull request through the gh CLI (GH_BIN overrides the binary) whose title is the latest session note's title and whose body is that note's sections, or reuses the open pull request for the branch; with merge auto it then enables GitHub auto-merge (gh pr merge --auto --merge), so the pull request merges itself when its required checks pass, and never merges directly. When gh is missing or GitHub refuses auto-merge (for example no required checks on the base branch), it says so and leaves the pull request open without failing. The session brief prints the policy in one line. AGENTS.md gains an Autonomy section: read the policy at session start; with continue next-feature, after npm run pr start the next unblocked planned feature on a branch stacked on the current one; every stopFor case stops and asks whatever the rest says. The feature-cycle skill, docs/USAGE.md and its template describe it, and a decision record explains the policy, its defaults and why merging is delegated to GitHub's required checks.",
+      "verification": "Runner tests in throwaway repositories with a bare remote and a stub gh (GH_BIN): npm run pr pushes the branch and creates a pull request with the latest note's title and sections; it reuses an open pull request instead of creating a second; with merge auto it calls gh pr merge --auto --merge and with merge ask it does not; it refuses on the default branch; a missing gh or a refused auto-merge leaves the pull request open with a message and exit 0; lint rejects unknown keys or values and a stopFor without spend or destructive, and accepts the shipped template; the brief prints the policy; create-harness places the template. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
