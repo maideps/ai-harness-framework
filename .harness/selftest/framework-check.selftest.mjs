@@ -217,7 +217,7 @@ test("e2e: adopter CI skips the framework adoption matrix", () => {
 const MATRIX_VARS = ["CW_ADOPTION_CELL", "CW_SKIP_ADOPTION_MATRIX"];
 const NESTED_TEST_VARS = ["NODE_TEST_CONTEXT"];
 
-function selfTestFixture({ framework = false, failing = true } = {}) {
+function selfTestFixture({ framework = false, failing = true, failingSmoke = false } = {}) {
   const root = fixture();
   write(root, "feature_list.json", `${JSON.stringify({ features: [] }, null, 2)}\n`);
   write(
@@ -229,6 +229,11 @@ function selfTestFixture({ framework = false, failing = true } = {}) {
     root,
     ".harness/selftest/harness.selftest.mjs",
     `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("harness self-test", () => assert.equal(1, ${failing ? 2 : 1}));\n`,
+  );
+  write(
+    root,
+    ".harness/selftest/environment.smoke.mjs",
+    `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("smoke test ran", () => assert.equal(1, ${failingSmoke ? 2 : 1}));\n`,
   );
   write(root, "scripts/adoption-matrix.mjs", "console.log('STUB ADOPTION MATRIX RAN');\n");
   if (framework) {
@@ -261,19 +266,36 @@ test("test: in the framework repository the layer still runs the harness self-te
   }
 });
 
-test("selftest: runs .harness/selftest/*.selftest.mjs on demand and fails when one fails", () => {
-  const failing = selfTestFixture();
+test("selftest: runs only the smoke test by default and every self-test with --full; either fails on a failing test (feat-063)", () => {
+  const failingFull = selfTestFixture();
+  const failingSmoke = selfTestFixture({ failing: false, failingSmoke: true });
   const passing = selfTestFixture({ failing: false });
   try {
-    const failed = run(failing, "selftest", [], {}, { unset: NESTED_TEST_VARS });
-    assert.equal(failed.exit, 1, failed.output);
-    assert.match(failed.output, /FAIL: runner unit tests failed/);
-    assert.doesNotMatch(failed.output, /product test/);
-    const passed = run(passing, "selftest", [], {}, { unset: NESTED_TEST_VARS });
-    assert.equal(passed.exit, 0, passed.output);
-    assert.match(passed.stdout, /PASS: Runner unit tests pass/);
+    let result = run(failingFull, "selftest", [], {}, { unset: NESTED_TEST_VARS });
+    assert.equal(result.exit, 0, "the failing *.selftest.mjs is not part of the smoke test");
+    assert.match(result.stdout, /environment smoke test \(1 file; selftest --full runs the whole suite\)/);
+    assert.match(result.stdout, /smoke test ran/);
+    assert.doesNotMatch(result.stdout, /harness self-test/);
+
+    result = run(failingFull, "selftest", ["--full"], {}, { unset: NESTED_TEST_VARS });
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /full suite \(2 files\)/);
+    assert.match(result.output, /FAIL: runner unit tests failed/);
+    assert.doesNotMatch(result.output, /product test/);
+
+    result = run(failingSmoke, "selftest", [], {}, { unset: NESTED_TEST_VARS });
+    assert.equal(result.exit, 1, result.output);
+
+    result = run(passing, "selftest", ["--full"], {}, { unset: NESTED_TEST_VARS });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /PASS: Runner unit tests pass/);
+
+    result = run(passing, "selftest", ["--quick"]);
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /usage: node scripts\/framework-check\.mjs selftest \[--full\]/);
   } finally {
-    cleanup(failing);
+    cleanup(failingFull);
+    cleanup(failingSmoke);
     cleanup(passing);
   }
 });
@@ -283,6 +305,7 @@ test("node --test discovers product tests without discovering harness self-tests
   try {
     write(root, "tests/product.test.mjs", `import { test } from "node:test";\ntest("product test", () => {});\n`);
     write(root, ".harness/selftest/harness.selftest.mjs", `import { test } from "node:test";\ntest("harness self-test", () => { throw new Error("should not run"); });\n`);
+    write(root, ".harness/selftest/environment.smoke.mjs", `import { test } from "node:test";\ntest("harness smoke test", () => { throw new Error("should not run"); });\n`);
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(process.execPath, ["--test"], { cwd: root, encoding: "utf8", env });
@@ -305,14 +328,18 @@ test("selftest: reports SKIP when there are no harness self-tests", () => {
   }
 });
 
-test("verify-chain: an adopter runs the harness self-tests once per session (./init.sh)", () => {
-  const adopterRoot = selfTestFixture();
+test("verify-chain: an adopter runs the environment smoke test once per session (./init.sh, feat-063)", () => {
+  const adopterRoot = selfTestFixture({ failingSmoke: true });
+  const passingAdopter = selfTestFixture(); // its full suite fails, its smoke test passes
   const frameworkRoot = selfTestFixture({ framework: true });
   try {
     const adopterRun = run(adopterRoot, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });
     assert.equal(adopterRun.exit, 1, adopterRun.output);
-    assert.match(adopterRun.stdout, /--- Running: harness self-tests/);
+    assert.match(adopterRun.stdout, /--- Running: harness environment smoke test/);
     assert.match(adopterRun.output, /FAIL: runner unit tests failed/);
+    const passingRun = run(passingAdopter, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });
+    assert.equal(passingRun.exit, 0, "only the smoke test runs at session start");
+    cleanup(passingAdopter);
     // In the framework repository the test layer of the project chain runs them instead; this
     // fixture has no runtime, so the chain is empty and nothing runs the failing test.
     const frameworkRun = run(frameworkRoot, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });

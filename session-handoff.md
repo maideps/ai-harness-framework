@@ -2,36 +2,37 @@
 
 ## Current Objective
 
-- Goal: harness-upgrade --apply-scripts moves a shipped check chain to check-full (feat-062).
-- Current status: feat-061 merged (PR #86); feat-062 passing; feat-063 and feat-064 planned; no active feature.
-- Branch / commit: `feat/feat-062-apply-scripts`
+- Goal: Adopters run a fast environment smoke test each session (feat-063).
+- Current status: feat-062 merged (PR #87); feat-063 passing; feat-064 planned; no active feature.
+- Branch / commit: `feat/feat-063-adopter-selftests`
 
 ## Completed This Session
 
-- [x] Merged PR #86 (feat-061).
-- [x] `harness-upgrade --apply-scripts` moves a shipped `check` chain to `check-full` with a one-line textual edit, parsed back and backed up.
-- [x] A customised `check` gets the two lines to write; no duplicate check-full suggestion.
+- [x] Merged PR #87 (feat-062).
+- [x] Measured adopter self-tests (129-154 s) and redeclared feat-063 before activation.
+- [x] `environment.smoke.mjs` runs at `./init.sh` (about 2 s); `selftest --full` runs the whole suite.
+- [x] Adoption matrix full-suite cell has its own 600 s limit.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Upgrade tests | `node --test .harness/selftest/harness-upgrade.selftest.mjs` | PASS | 25 tests |
+| Smoke test | `node --test .harness/selftest/environment.smoke.mjs` | PASS | 4 tests, ~2 s; 1.5 s in a fresh adopter |
 | Full verification | `npm run check` | PASS | |
-| Feature gate | `npm run verify-feature -- feat-062` | PASS | Bound evidence on 47bdef7; 291 self-tests |
+| Feature gate | `npm run verify-feature -- feat-063` | PASS | Second run; bound evidence on cb26085; 296 self-tests |
 
 ## Files Changed
 
-- `scripts/harness-upgrade.mjs`, `.harness/selftest/harness-upgrade.selftest.mjs`
-- `DECISIONS.md`, `README.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`
+- `.harness/selftest/environment.smoke.mjs`, `scripts/framework-check.mjs`, `scripts/adoption-matrix.mjs`, `scripts/harness-upgrade.mjs`, `.harness/selftest/`
+- `feature_list.json`, `AGENTS.md`, `DECISIONS.md`, `README.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`
 
 ## Decisions Made
 
-- D-071: harness-upgrade edits package.json only to move a shipped check chain, behind `--apply-scripts`.
+- D-072: adopters run an environment smoke test each session and the full harness suite on demand.
 
 ## Blockers / Risks
 
-- A one-line package.json or a chain differing by a space is not edited; the two lines are printed.
+- The full suite is about 166 s in an adopter and keeps growing; watch it.
 
 ## Next Session Startup
 
@@ -41,4 +42,4 @@
 
 ## Recommended Next Step
 
-- Merge this PR, then feat-063, then feat-064.
+- Merge this PR, then feat-064 (compliance evals for other agents).
