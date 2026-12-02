@@ -2,36 +2,36 @@
 
 ## Current Objective
 
-- Goal: From a vague idea to a feature declaration (feat-068).
-- Current status: feat-068 passing with bound evidence on 6e4267f, reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), stacked on feat/feat-067-fresh-session. feat-069..071 remain planned.
-- Branch / commit: `feat/feat-068-idea-to-declaration`
+- Goal: Shape ranks related items by rare words and caps every list (feat-073).
+- Current status: feat-073 passing with bound evidence on af04ef9, reviewed by a fresh subagent (3 findings: 2 fixed, 1 accepted); opened with npm run pr (auto-merge), on a branch cut from origin/master. feat-069 runs in parallel in the main checkout; feat-070..072 remain planned.
+- Branch / commit: `feat/feat-073-shape-ranking`
 
 ## Completed This Session
 
-- [x] `npm run shape -- "<idea>"`: related features, decisions and tracked files (at most 20), six questions, next steps; writes nothing.
-- [x] Shipped `shape` skill (manifest), AGENTS.md working rule, feature-cycle skill, USAGE (both copies), ARCHITECTURE, README.
+- [x] feat-073 declared as the maintainer approved it (own commit).
+- [x] `npm run shape` ranks each list by log(N/df) of the matched words, compared exactly; zero scores dropped; features and decisions capped at 10, files at 20, each with "… and N more".
+- [x] Shape skill, USAGE (both copies), ARCHITECTURE, README.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=shape .harness/selftest/framework-check.selftest.mjs` | PASS | 6 tests |
-| Full verification | `npm run check` | PASS | before the feature commit |
-| Feature gate | `npm run verify-feature -- feat-068` | PASS | Bound evidence on 6e4267f |
+| Feature tests | `node --test --test-name-pattern=shape .harness/selftest/framework-check.selftest.mjs` | PASS | 9 tests |
+| Feature gate | `npm run verify-feature -- feat-073` | PASS | Bound evidence on af04ef9 |
 
 ## Files Changed
 
-- `scripts/framework-check.mjs`, `.harness/selftest/`, `skills/shape/`, `.harness/manifest.json`, `.harness/reviews/feat-068.md`
-- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `skills/feature-cycle/`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `README.md`, `docs/quality-document.md`
+- `feature_list.json`, `scripts/framework-check.mjs`, `.harness/selftest/framework-check.selftest.mjs`, `.harness/reviews/feat-073.md`
+- `skills/shape/SKILL.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- None new: shape is a read-only helper plus a skill; no architectural choice beyond those already recorded.
+- None new: the ranking is the approved declaration, not a new architectural choice.
 
 ## Blockers / Risks
 
-- Features and decisions are not capped (only files are, as declared); a common word can list many.
-- Nothing can check that an agent waits for the human's approval before add-feature; real-agent evals not run (spend).
+- A rare word in an unrelated item still ranks it high; each line names its words.
+- PROGRESS.md and the session number may conflict with feat-069's branch; whichever merges second regenerates PROGRESS.md.
 
 ## Next Session Startup
 

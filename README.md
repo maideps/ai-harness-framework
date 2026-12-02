@@ -41,7 +41,7 @@ It adds a small set of files and commands to your repository. Every agent sessio
 | Forgetting | Progress lives in files, not in chat: `feature_list.json`, `PROGRESS.md`, `progress/`, `DECISIONS.md`. Each session starts with `./init.sh` and continues from the recorded state. |
 | "Done" too early | A feature becomes `passing` only through `verify-feature`, which runs its checks in order and saves the evidence. A check that didn't run is reported as SKIP, never as PASS. |
 | Grading its own work | Before the gate, a context that did not write the change (a new agent session, a subagent or you) reviews it from the brief `npm run review` prints. `verify-feature` refuses the feature until that review is written and every finding in it is fixed or accepted. |
-| Building the wrong thing | An idea no feature declares yet starts with `npm run shape`, which lists the features, decisions and files it touches and the questions to settle. The agent answers what the code answers, asks you the rest, and adds the feature only after you approve its declaration. |
+| Building the wrong thing | An idea no feature declares yet starts with `npm run shape`, which lists the few features, decisions and files it most likely touches (those sharing its rarest words come first) and the questions to settle. The agent answers what the code answers, asks you the rest, and adds the feature only after you approve its declaration. |
 | Guessing | Before a feature is activated, `npm run clarify` lists what its declaration leaves open. The agent answers from the repository or asks you, and the answers are kept with the feature. |
 | Sprawl | One active feature at a time, in dependency order. |
 | Collisions | Agents working in parallel each get their own git worktree and branch. |

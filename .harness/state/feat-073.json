@@ -1,6 +1,6 @@
 {
-  "state": "active",
-  "evidence": "",
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T22:07:12.202Z\",\"commit\":\"af04ef9\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1305,\"log\":\".harness/logs/feat-073/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":226572,\"log\":\".harness/logs/feat-073/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":553605,\"log\":\".harness/logs/feat-073/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-073.md\",\"reviewer\":\"subagent\"}}",
   "clarifications": [
     {
       "question": "What are N, df and 'contains' for each list, and which logarithm is used?",
