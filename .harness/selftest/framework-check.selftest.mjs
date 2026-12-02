@@ -4140,6 +4140,57 @@ test("lint: AGENTS.md must tell agents to load skills with npm run skill (feat-0
   }
 });
 
+// ---- feat-070 (D-077): skill descriptions say when to use each skill ------------
+
+test("lint: a skill description must contain the word when; one that has it passes (feat-070)", () => {
+  const root = fixture();
+  try {
+    const skill = (description) => `---\nname: alpha\ndescription: ${description}\n---\n# Alpha\n\n## When to Use\n\n- Always\n`;
+    write(root, "skills/alpha/SKILL.md", skill("Bootstrapping the harness in a new project."));
+    let result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /skill alpha description must say when to use the skill/);
+    // A whole word: "whenever" alone does not say when.
+    write(root, "skills/alpha/SKILL.md", skill("Whenever you like."));
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    write(root, "skills/alpha/SKILL.md", skill("Use when setting up the harness in a new project."));
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Skills validated \(1 skills\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: AGENTS.md must list each shipped skill with its description word for word; project skills may be left out (feat-070)", () => {
+  const root = fixture();
+  try {
+    const body = "\n---\n# S\n\n## When to Use\n\n- x\n";
+    write(root, "skills/alpha/SKILL.md", `---\nname: alpha\ndescription: Use when alpha is needed.${body}`);
+    write(root, "skills/local/SKILL.md", `---\nname: local\ndescription: Use when the project says so.${body}`);
+    write(root, ".harness/manifest.json", JSON.stringify({ shippedSkills: ["alpha"] }));
+    write(root, "AGENTS.md", "# Agents\n\n- `alpha` — the alpha skill\n");
+    let result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list must repeat alpha's description: - `alpha` — Use when alpha is needed\./);
+    write(root, "AGENTS.md", "# Agents\r\n\r\n- `alpha` — Use when alpha is needed.\r\n");
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /AGENTS\.md lists each shipped skill with its description \(1 skills\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: every shipped skill says when to use it and AGENTS.md repeats each description (feat-070)", () => {
+  const result = run(path.resolve(path.dirname(RUNNER), ".."), "lint:skills");
+  assert.equal(result.exit, 0, result.output);
+  const shipped = JSON.parse(readFileSync(path.resolve(path.dirname(RUNNER), "..", ".harness", "manifest.json"), "utf8")).shippedSkills;
+  assert.match(result.output, new RegExp(`Skills validated \\(${shipped.length} skills\\)`));
+  assert.match(result.output, new RegExp(`AGENTS\\.md lists each shipped skill with its description \\(${shipped.length} skills\\)`));
+});
+
 // ---- feat-061: new adopters ignore .env, so lanes copy it ----------------------
 
 test("templates/gitignore: ignores .env and .env.* but not .env.example, and lane-new copies .env (feat-061)", () => {

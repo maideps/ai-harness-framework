@@ -1,6 +1,6 @@
 ---
 name: release
-description: Final pre-release pass — full verification, evidence trail, and a clean committed tree.
+description: Use before reporting work done or tagging a release, when the change is finished: full verification, an evidence trail and a clean committed tree.
 ---
 # Release
 

@@ -143,22 +143,22 @@ Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-f
 
 Skills are reusable capability packs in `skills/` — one folder per skill, each with a `SKILL.md` (frontmatter: name and description; sections: When to Use, Workflow, Quick Reference). Load the relevant skill when starting that kind of work, with `npm run skill -- <name>` (`npm run skill` alone lists them). It prints the skill's `SKILL.md` and records the load in a local log, so the session note's "Skills used" fills itself in; opening the file directly works but leaves no record. This is the same for every agent, since every agent that can run the harness can run a command:
 
-- `feature-cycle` — the one-feature-at-a-time loop
-- `shape` — when a human brings an idea no feature declares yet: interview them from the code and write a declaration they approve, before add-feature and clarify
-- `clarify` — before activating a feature, answer what its declaration leaves open (from the repository or the human) and record the answers
-- `verification` — running the gates honestly and reading their output
-- `session-handoff` — ending a session durably
-- `adopt` — bootstrapping the harness in a new project
-- `parallel-lanes` — an agent proposes a parallel-lane plan from independent features; a human approves every state-changing step
-- `release` — the final pass before reporting work done
-- `commit` — focused commits, one logical operation, message explains WHY
-- `review` — before the feature gate, a context that did not write the change reviews it from `npm run review -- <id>`; also the reviewer's checklist
-- `testing` — which tests go in which layer, acceptance tests from the declared behavior, a fast gate, judging test quality
-- `update-docs` — the docs-drift pass (same-commit rule)
-- `readme-review` — contrast README.md with the repository: a conventional structure, nothing more and nothing less than the app does
-- `write-skill` — authoring new skills (project skills may be added under `skills/`)
+- `feature-cycle` — Use when starting or picking up work on a feature from feature_list.json: activate it, implement, review, verify through the gate and record evidence, one feature at a time.
+- `shape` — Use when a human brings an idea that no feature declares yet: interview them from the code and turn it into a behavior and verification they approve, before add-feature and clarify.
+- `clarify` — Use before activating a feature, when its declaration leaves something open: answer each question from the repository or the human and record the answers in its state shard.
+- `verification` — Use before every commit and before calling a feature done or opening its pull request, when you run npm run check or verify-feature: run the gates honestly and read their output, not just exit codes.
+- `session-handoff` — Use when ending a session or running low on context: write the session note, update the state files and leave a clean tree the next session can start from.
+- `adopt` — Use when setting up the harness in a new or existing project, or re-syncing one after a harness upgrade: place templates per the manifest and declare product roots.
+- `parallel-lanes` — Use when more than one feature is planned and you wonder whether they can run at the same time: propose a parallel-lane plan and wait for a human to approve each state-changing step.
+- `release` — Use before reporting work done or tagging a release, when the change is finished: full verification, an evidence trail and a clean committed tree.
+- `commit` — Use when you are about to commit or split a change into commits: one logical operation per commit, with a message that explains why.
+- `review` — Use when a feature's code and docs are committed, before verify-feature, or when someone hands you npm run review output: a context that did not write the change reviews it; also the reviewer's checklist.
+- `testing` — Use when starting a feature or fixing a bug, before writing its code, or when the gate is slow or flaky: which tests go in which layer, acceptance tests from the declared behavior, judging test quality.
+- `update-docs` — Use when a change touches a command, file layout or workflow the docs describe: update the manifest, architecture and guides in the same commit.
+- `readme-review` — Use when a feature has passed the gate, or lint reports a README problem: contrast README.md with the repository so it says exactly what the app does now, nothing more, nothing less.
+- `write-skill` — Use when adding a skill or rewriting a skill's description: the SKILL.md format, how to write a description that says when to load it, and how lint validates it.
 
-Skill structure is validated by the lint layer; see the `write-skill` skill for the format.
+Skill structure is validated by the lint layer, including that each description says when to use the skill and matches this list; see the `write-skill` skill for the format.
 
 ## End of Session
 

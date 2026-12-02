@@ -1,6 +1,6 @@
 ---
 name: clarify
-description: Before activating a feature, find what its declaration leaves open, answer each question from the repository or the human, and record the answers in its state shard.
+description: Use before activating a feature, when its declaration leaves something open: answer each question from the repository or the human and record the answers in its state shard.
 ---
 # Clarify
 

@@ -1,6 +1,6 @@
 ---
 name: update-docs
-description: Docs-drift pass after code changes — manifest, architecture, and guides updated in the same commit.
+description: Use when a change touches a command, file layout or workflow the docs describe: update the manifest, architecture and guides in the same commit.
 ---
 # Update Docs
 

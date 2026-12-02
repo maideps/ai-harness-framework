@@ -1,6 +1,6 @@
 ---
 name: parallel-lanes
-description: An agent detects which planned features are safe to run in parallel, proposes the plan, and waits for a human to approve before creating any lane or starting another session.
+description: Use when more than one feature is planned and you wonder whether they can run at the same time: propose a parallel-lane plan and wait for a human to approve each state-changing step.
 ---
 # Parallel Lanes
 
