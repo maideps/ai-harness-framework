@@ -47,6 +47,7 @@
     "lane-suggest": "node scripts/framework-check.mjs lane-suggest",
     "migrate-feature-state": "node scripts/framework-check.mjs migrate-feature-state",
     "add-feature": "node scripts/framework-check.mjs add-feature",
+    "shape": "node scripts/framework-check.mjs shape",
     "clarify": "node scripts/framework-check.mjs clarify",
     "activate": "node scripts/framework-check.mjs activate",
     "review": "node scripts/framework-check.mjs review",
