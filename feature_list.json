@@ -1896,6 +1896,32 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-073",
+      "name": "Shape ranks related items by rare words and caps every list",
+      "behavior": "npm run shape ranks each list it prints (features, decisions, files) by how rare the matched words are in that list, not by how many words match: an item's score is the sum, over the idea words it matches, of log(N/df), with N the list's item count and df the number of its items that contain the word. A word every item of a list contains scores zero, and an item that scores zero is not listed; ties keep the list's own order. Features and decisions are capped at 10 each and files at 20, each followed by \"… and N more\" when more matched; each line still names the words it matched. The shape skill, docs/USAGE.md and its template, ARCHITECTURE and README describe the ranking.",
+      "verification": "Runner tests: an item matching one rare word ranks above one matching several common words; a word every feature contains lists nothing; features and decisions stop at 10 with the count of the rest; files are ranked the same way; the existing shape tests still pass, updated where they assumed counting matches. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-068"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
