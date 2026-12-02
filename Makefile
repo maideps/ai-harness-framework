@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature clarify activate review evidence-check check-full skill-usage skill pr backup-list backup-pin backup-unpin backup-restore
+.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature clarify activate review evidence-check check-full skill-usage skill pr next backup-list backup-pin backup-unpin backup-restore
 
 # Every target delegates to the Node runner (scripts/framework-check.mjs) and is
 # mirrored 1:1 by an npm script, so `make check` ≡ `npm run check`.
@@ -166,6 +166,10 @@ report:
 ## Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable GitHub auto-merge (feat-065).
 pr:
 	@node scripts/framework-check.mjs pr
+
+## The next unblocked planned feature and the prompt that starts its session in a fresh context (feat-067).
+next:
+	@node scripts/framework-check.mjs next
 
 ## Load a skill: print skills/NAME/SKILL.md and record the load for the session note (feat-060).
 ## Usage: make skill NAME=<name>   (no NAME lists the skills)
