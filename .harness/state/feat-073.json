@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T22:07:12.202Z\",\"commit\":\"af04ef9\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1305,\"log\":\".harness/logs/feat-073/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":226572,\"log\":\".harness/logs/feat-073/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":553605,\"log\":\".harness/logs/feat-073/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-073.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What are N, df and 'contains' for each list, and which logarithm is used?",
+      "answer": "A list is one of the three shape prints. N is its item count before any match: every declared feature in feature_list.json; every ### D-NNN: entry of DECISIONS.md; every tracked file except feature_list.json and DECISIONS.md (the files shape already leaves out). An item contains an idea word when feat-068's matchedWords matches it (the five-letter stem at a word start, on the same text shape already matches: a feature's id, name and behavior; a decision's heading and body; a file's path and text contents). df is the number of items of that list that contain the word. The natural logarithm (Math.log); the base changes no order and no zero.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which edge cases does the behavior not spell out?",
+      "answer": "A list of one item: its every matched word is in all items, so it scores zero and the list prints none (a fixture with a single feature needs a second one, as the outside-git test now has). A word no item contains adds nothing and is not divided by zero, since it is never summed. Ties are exact: items matching the same words get the same sum, and the stable sort keeps feature_list.json order, decision order and git ls-files order. The cap counts listed items only; the '… and N more' line appears only when more matched than the cap, in each of the three lists. Outside a git repository the files list keeps its feat-068 line. The headers name the caps: 'Related features (at most 10):', 'Related decisions (DECISIONS.md, at most 10):', 'Related files (tracked, at most 20):'.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "What happens on each error case?",
+      "answer": "None is added: the ranking runs on lists shape already builds, and feat-068's usage error (no idea, exit 1), unreadable files (matched on the path) and the outside-git line stay as they are. shape still writes no file.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files does the change touch, and which stay untouched?",
+      "answer": "scripts/framework-check.mjs (rankMatches and the output of shapeIdea only; ideaWords, matchedWords and decisionEntries stay as they are), the shape tests at the end of .harness/selftest/framework-check.selftest.mjs, skills/shape/SKILL.md, docs/USAGE.md and templates/docs/USAGE.md, docs/ARCHITECTURE.md, README.md, and the session bookkeeping (progress note, PROGRESS.md, docs/quality-document.md, session-handoff.md, the feat-073 state shard and review). No new decision record: the ranking is the approved declaration, not a new architectural choice.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Is every behavior sentence checked by something the verification names?",
+      "answer": "The ranking, the zero score, the ties and the caps of all three lists are covered by the runner tests the verification names (rare word above common words, a word in every feature or decision lists nothing, features and decisions stop at 10 with the count of the rest, files ranked by rarity with ties in list order). The docs sentence is read, not tested: lint checks the command references the docs name exist, and the fresh-context review reads the wording.",
+      "source": "feature_list.json"
+    }
+  ]
+}

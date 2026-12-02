@@ -1275,6 +1275,7 @@ const SHAPE_QUESTIONS = [
   "How will it be verified: which tests or commands?",
   "What does it depend on: declared features or other work?",
 ];
+const SHAPE_ITEM_LIMIT = 10;
 const SHAPE_FILE_LIMIT = 20;
 const SHORT_COMMON_WORDS = new Set(["that", "with", "from", "this", "when", "what", "into", "have", "they", "them", "then", "than", "each", "make", "only", "more", "some", "also", "will", "does", "want", "need", "your", "like", "just", "been", "were", "could"]);
 
@@ -1293,12 +1294,25 @@ function matchedWords(words, text) {
   return words.filter((word) => new RegExp(`(?<![a-z0-9])${word.slice(0, Math.max(5, word.length - 2))}`).test(lower));
 }
 
-// Items with the words each matches, most words first; stable, so ties keep their order.
+// Items with the words each matches, the rarest matches first (feat-073): an item scores the
+// sum of log(N/df) over its words, N the list's item count and df how many items contain the
+// word, so a word every item contains adds nothing and an item with only such words is
+// dropped. Stable, so ties keep the list's order. The sum is the log of N^k over the product
+// of the k words' df, so items are compared as those fractions, exactly, in BigInt: summed
+// floating-point logs can split equal scores in the last digit, log(5) + log(5/4) against
+// 2 × log(5/2), and break a tie.
 function rankMatches(items, words, textOf) {
-  return items
-    .map((item) => ({ item, words: matchedWords(words, textOf(item)) }))
-    .filter((match) => match.words.length > 0)
-    .sort((left, right) => right.words.length - left.words.length);
+  const matches = items.map((item) => ({ item, words: matchedWords(words, textOf(item)) }));
+  const count = BigInt(matches.length);
+  const itemsWith = new Map(words.map((word) => [word, BigInt(matches.filter((match) => match.words.includes(word)).length)]));
+  return matches
+    .map((match) => ({ ...match, top: count ** BigInt(match.words.length), bottom: match.words.reduce((product, word) => product * itemsWith.get(word), 1n) }))
+    .filter((match) => match.top > match.bottom)
+    .sort((left, right) => {
+      const rightOverLeft = right.top * left.bottom - left.top * right.bottom;
+      return rightOverLeft > 0n ? 1 : rightOverLeft < 0n ? -1 : 0;
+    })
+    .map(({ item, words: hits }) => ({ item, words: hits }));
 }
 
 // DECISIONS.md's "### D-NNN: title" entries, each with its body.
@@ -1332,18 +1346,19 @@ function shapeIdea(ideaArgs) {
       return `${file} ${content.includes("\0") ? "" : content}`;
     },
   );
-  const list = (matches, label) => (matches.length ? matches.map(({ item, words: hits }) => `  - ${label(item)} (${hits.join(", ")})`) : ["  none"]);
-  const shownFiles = fileMatches.slice(0, SHAPE_FILE_LIMIT);
+  const list = (matches, limit, label) => [
+    ...(matches.length ? matches.slice(0, limit).map(({ item, words: hits }) => `  - ${label(item)} (${hits.join(", ")})`) : ["  none"]),
+    ...(matches.length > limit ? [`  … and ${matches.length - limit} more`] : []),
+  ];
   const lines = [
     `=== Shape: ${idea} ===`,
     `Main words: ${words.join(", ") || "none"}`,
-    "Related features:",
-    ...list(featureMatches, (feature) => `${feature.id} ${feature.name ?? ""}`.trim()),
-    "Related decisions (DECISIONS.md):",
-    ...list(decisionMatches, (decision) => decision.heading),
+    `Related features (at most ${SHAPE_ITEM_LIMIT}):`,
+    ...list(featureMatches, SHAPE_ITEM_LIMIT, (feature) => `${feature.id} ${feature.name ?? ""}`.trim()),
+    `Related decisions (DECISIONS.md, at most ${SHAPE_ITEM_LIMIT}):`,
+    ...list(decisionMatches, SHAPE_ITEM_LIMIT, (decision) => decision.heading),
     `Related files (tracked, at most ${SHAPE_FILE_LIMIT}):`,
-    ...(tracked === null ? ["  none — not a git repository, so no tracked files"] : list(shownFiles, (file) => file)),
-    ...(fileMatches.length > shownFiles.length ? [`  … and ${fileMatches.length - shownFiles.length} more`] : []),
+    ...(tracked === null ? ["  none — not a git repository, so no tracked files"] : list(fileMatches, SHAPE_FILE_LIMIT, (file) => file)),
     "Questions — answer from the repository (cite the file), ask the human the rest in one message with the option you would pick:",
     ...SHAPE_QUESTIONS.map((question, index) => `  ${index + 1}. ${question}`),
     "Then: write the behavior and verification; the human approves the declaration before it is added;",

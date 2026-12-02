@@ -5112,10 +5112,10 @@ test("shape: lists the features, decisions and files an idea's words appear in, 
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /^Main words: export, invoices, accountant$/m);
     const section = (title) => result.stdout.split(title)[1]?.split(/\r?\n(?=\S)/)[0] ?? "";
-    const features = section("Related features:");
+    const features = section("Related features (at most 10):");
     assert.match(features, /- feat-001 Invoice export \(export, invoices\)/);
     assert.doesNotMatch(features, /feat-002/);
-    const decisions = section("Related decisions (DECISIONS.md):");
+    const decisions = section("Related decisions (DECISIONS.md, at most 10):");
     assert.match(decisions, /- D-001: Invoices are exported as CSV \(export, invoices\)/);
     assert.doesNotMatch(decisions, /D-002/);
     const files = section("Related files (tracked, at most 20):");
@@ -5139,7 +5139,7 @@ test("shape: an idea that matches nothing still prints the questions; no idea is
     const result = run(root, "shape", ["quantum", "teleporter"]);
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /^=== Shape: quantum teleporter ===$/m, "unquoted words are one idea");
-    assert.match(result.stdout, /Related features:\r?\n {2}none\r?\nRelated decisions \(DECISIONS\.md\):\r?\n {2}none\r?\nRelated files \(tracked, at most 20\):\r?\n {2}none/);
+    assert.match(result.stdout, /Related features \(at most 10\):\r?\n {2}none\r?\nRelated decisions \(DECISIONS\.md, at most 10\):\r?\n {2}none\r?\nRelated files \(tracked, at most 20\):\r?\n {2}none/);
     for (const question of SHAPE_QUESTION_LINES) assert.match(result.stdout, question);
     for (const args of [[], ["  "]]) {
       const empty = run(root, "shape", args);
@@ -5151,7 +5151,7 @@ test("shape: an idea that matches nothing still prints the questions; no idea is
   }
 });
 
-test("shape: lists at most 20 files, the best matches first, and says how many more matched (feat-068)", () => {
+test("shape: lists at most 20 files, the rarest matches first, and says how many more matched (feat-068, feat-073)", () => {
   const root = shapeFixture();
   try {
     for (let index = 1; index <= 24; index += 1) write(root, `notes/n${String(index).padStart(2, "0")}.md`, "about the invoice\n");
@@ -5162,7 +5162,9 @@ test("shape: lists at most 20 files, the best matches first, and says how many m
     const files = result.stdout.split("Related files (tracked, at most 20):")[1].split(/\r?\nQuestions/)[0];
     const listed = files.split(/\r?\n/).filter((line) => line.startsWith("  - "));
     assert.equal(listed.length, 20, files);
-    assert.match(listed[0], /notes\/zz-both\.md \(invoice, export\)/, "two words matched rank above one");
+    assert.match(listed[0], /notes\/zz-both\.md \(invoice, export\)/, "both words score more than either alone");
+    assert.match(listed[1], /src\/export\/run\.js \(export\)/, "export is in 2 files and invoice in 26, so the rare word ranks above the common one despite the list's order");
+    assert.match(listed[2], /notes\/n01\.md \(invoice\)/, "ties keep the list's order");
     assert.match(files, /… and 7 more/, "27 files match: 25 notes, src/billing.js and src/export/run.js");
   } finally {
     cleanup(root);
@@ -5192,7 +5194,7 @@ test("shape: matches a stem of five letters at a word start, snake_case and came
     const none = run(root, "shape", ["it is what we do"]);
     assert.equal(none.exit, 0, none.output);
     assert.match(none.stdout, /^Main words: none$/m);
-    assert.match(none.stdout, /Related features:\r?\n {2}none/);
+    assert.match(none.stdout, /Related features \(at most 10\):\r?\n {2}none/);
     for (const question of SHAPE_QUESTION_LINES) assert.match(none.stdout, question);
   } finally {
     cleanup(root);
@@ -5200,13 +5202,115 @@ test("shape: matches a stem of five letters at a word start, snake_case and came
 });
 
 test("shape: outside a git repository it still lists features and decisions, and says why no files (feat-068)", () => {
-  const root = featureListFixture([{ id: "feat-001", name: "Invoice export", behavior: "b", verification: "v", dependencies: [], layers: [] }]);
+  // Two features: with one, every feature would contain the word, which scores zero (feat-073).
+  const root = featureListFixture([
+    { id: "feat-001", name: "Invoice export", behavior: "b", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Login page", behavior: "b", verification: "v", dependencies: [], layers: [] },
+  ]);
   try {
     const result = run(root, "shape", ["invoice"], { GIT_CEILING_DIRECTORIES: path.dirname(root) });
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /- feat-001 Invoice export \(invoice\)/);
-    assert.match(result.stdout, /Related decisions \(DECISIONS\.md\):\r?\n {2}none/);
+    assert.match(result.stdout, /Related decisions \(DECISIONS\.md, at most 10\):\r?\n {2}none/);
     assert.match(result.stdout, /none — not a git repository, so no tracked files/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+// ---- feat-073: shape ranks by rare words and caps every list ------------------------------
+
+// The lines a section of shape's output lists after its title, up to the next title.
+function shapeSection(stdout, title) {
+  const body = stdout.split(title)[1]?.split(/\r?\n(?=\S)/)[0] ?? "";
+  return body.split(/\r?\n/).filter((line) => line.startsWith("  "));
+}
+
+test("shape: an item matching one rare word ranks above one matching several common words (feat-073)", () => {
+  const root = featureListFixture([
+    { id: "feat-001", name: "Agent session start", behavior: "An agent starts a session.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Agent session end", behavior: "An agent ends a session.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-003", name: "Agent session pause", behavior: "An agent pauses a session.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-004", name: "Ledger totals", behavior: "The ledger adds up.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-005", name: "Login page", behavior: "A user signs in.", verification: "v", dependencies: [], layers: [] },
+  ]);
+  try {
+    const result = run(root, "shape", ["agent session ledger"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.deepEqual(shapeSection(result.stdout, "Related features (at most 10):"), [
+      "  - feat-004 Ledger totals (ledger)",
+      "  - feat-001 Agent session start (agent, session)",
+      "  - feat-002 Agent session end (agent, session)",
+      "  - feat-003 Agent session pause (agent, session)",
+    ], "ledger is in 1 of 5 features (log 5), agent and session in 3 (2 × log 5/3); ties keep the list's order");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: a word every item of a list contains scores zero and lists nothing; a line still names it (feat-073)", () => {
+  const root = featureListFixture([
+    { id: "feat-001", name: "Agent start", behavior: "An agent starts.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Agent ledger", behavior: "An agent keeps the ledger.", verification: "v", dependencies: [], layers: [] },
+  ]);
+  try {
+    write(root, "DECISIONS.md", "# Decisions\n\n### D-001: One\n\n**Status:** accepted\n\n### D-002: Two\n\n**Status:** accepted\n");
+    const result = run(root, "shape", ["agent status"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.deepEqual(shapeSection(result.stdout, "Related features (at most 10):"), ["  none"], "agent is in every feature");
+    assert.deepEqual(shapeSection(result.stdout, "Related decisions (DECISIONS.md, at most 10):"), ["  none"], "status is in every decision");
+    const ledger = run(root, "shape", ["agent ledger"]);
+    assert.equal(ledger.exit, 0, ledger.output);
+    assert.deepEqual(shapeSection(ledger.stdout, "Related features (at most 10):"), ["  - feat-002 Agent ledger (agent, ledger)"], "the zero-scoring word is still named");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: features and decisions stop at 10, each followed by the count of the rest (feat-073)", () => {
+  const features = Array.from({ length: 12 }, (_, index) => ({ id: `feat-${String(index + 1).padStart(3, "0")}`, name: `Invoice step ${index + 1}`, behavior: "b", verification: "v", dependencies: [], layers: [] }));
+  const root = featureListFixture([...features, { id: "feat-099", name: "Login page", behavior: "b", verification: "v", dependencies: [], layers: [] }]);
+  try {
+    const decisions = Array.from({ length: 13 }, (_, index) => `### D-${String(index + 1).padStart(3, "0")}: Invoice rule ${index + 1}\n\nBody.\n`);
+    write(root, "DECISIONS.md", `# Decisions\n\n${decisions.join("\n")}\n### D-099: Sessions last a day\n\nBody.\n`);
+    const result = run(root, "shape", ["invoice"]);
+    assert.equal(result.exit, 0, result.output);
+    const featureLines = shapeSection(result.stdout, "Related features (at most 10):");
+    assert.equal(featureLines.length, 11, featureLines.join("\n"));
+    assert.equal(featureLines[0], "  - feat-001 Invoice step 1 (invoice)");
+    assert.equal(featureLines[9], "  - feat-010 Invoice step 10 (invoice)");
+    assert.equal(featureLines[10], "  … and 2 more");
+    const decisionLines = shapeSection(result.stdout, "Related decisions (DECISIONS.md, at most 10):");
+    assert.equal(decisionLines.length, 11, decisionLines.join("\n"));
+    assert.equal(decisionLines[9], "  - D-010: Invoice rule 10 (invoice)");
+    assert.equal(decisionLines[10], "  … and 3 more");
+    const few = run(root, "shape", ["login"]);
+    assert.deepEqual(shapeSection(few.stdout, "Related features (at most 10):"), ["  - feat-099 Login page (login)"], "no count line when nothing more matched");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: equal scores from different words tie exactly and keep the list's order (feat-073)", () => {
+  // ledger is in 1 of 5 features, agent in 4, invoice and export in 2 each: feat-001 scores
+  // log 5 + log 5/4 and feat-002 2 × log 5/2, both log 25/4, though summed floats differ.
+  const root = featureListFixture([
+    { id: "feat-001", name: "First", behavior: "The ledger agent.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Second", behavior: "The invoice export.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-003", name: "Third", behavior: "The agent invoice.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-004", name: "Fourth", behavior: "The agent export.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-005", name: "Fifth", behavior: "The agent.", verification: "v", dependencies: [], layers: [] },
+  ]);
+  try {
+    const result = run(root, "shape", ["ledger agent invoice export"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.deepEqual(shapeSection(result.stdout, "Related features (at most 10):"), [
+      "  - feat-001 First (ledger, agent)",
+      "  - feat-002 Second (invoice, export)",
+      "  - feat-003 Third (agent, invoice)",
+      "  - feat-004 Fourth (agent, export)",
+      "  - feat-005 Fifth (agent)",
+    ]);
   } finally {
     cleanup(root);
   }
