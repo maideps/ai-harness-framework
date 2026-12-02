@@ -3,7 +3,7 @@
 ## Current Objective
 
 - Goal: Measured and capped cost of starting a session (feat-069).
-- Current status: feat-069 passing with bound evidence on ec95e0c, reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-070, feat-071 and feat-072 remain planned.
+- Current status: feat-069 passing with bound evidence on 5bf8db4 (re-run after merging master), reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-070, feat-071 and feat-072 remain planned.
 - Branch / commit: `feat/feat-069-session-start-cost`
 
 ## Completed This Session
@@ -18,7 +18,7 @@
 |---|---|---|---|
 | Feature tests | `node --test --test-name-pattern=feat-069 .harness/selftest/framework-check.selftest.mjs` | PASS | 4 tests |
 | Full verification | `npm run check` | PASS | before the feature commit; coverage 84.30% |
-| Feature gate | `npm run verify-feature -- feat-069` | PASS | Bound evidence on ec95e0c |
+| Feature gate | `npm run verify-feature -- feat-069` | PASS | Bound evidence on 5bf8db4, after merging master (feat-073) |
 
 ## Files Changed
 
