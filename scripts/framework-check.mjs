@@ -544,6 +544,37 @@ function ensureAgentsLoadSkillsByCommand() {
   pass("AGENTS.md tells agents to load skills with npm run skill");
 }
 
+// AGENTS.md's skills list repeats each shipped skill's description word for word, so an agent
+// reading only AGENTS.md sees the same "when" as `npm run skill` prints (feat-070, D-077).
+// Only the list under "## Skills" counts. Project skills an adopter adds are not required in it,
+// but every line it has must name an existing skill and repeat that skill's description.
+function ensureAgentsListsSkillDescriptions() {
+  if (!existsSync("AGENTS.md") || !existsSync("skills") || !existsSync(".harness/manifest.json")) return;
+  const shipped = readJson(".harness/manifest.json").shippedSkills;
+  if (!Array.isArray(shipped)) return;
+  const section = readText("AGENTS.md").split(/\r?\n## /).find((part) => part.startsWith("Skills\n") || part.startsWith("Skills\r\n")) ?? "";
+  const listed = new Map();
+  for (const line of section.split(/\r?\n/)) {
+    const match = line.match(/^- `([^`]+)` — /);
+    if (match) listed.set(match[1], [...(listed.get(match[1]) ?? []), line]);
+  }
+  const problems = [];
+  for (const [name, lines] of listed) {
+    if (!existsSync(path.join("skills", name, "SKILL.md"))) {
+      problems.push(`AGENTS.md skills list names ${name}, which is not a skill folder under skills/`);
+      continue;
+    }
+    const expected = `- \`${name}\` — ${skillDescription(name)}`;
+    if (lines.length > 1 || lines[0] !== expected) problems.push(`AGENTS.md skills list must have ${name} once, repeating its description: ${expected}`);
+  }
+  for (const name of shipped) {
+    if (!existsSync(path.join("skills", name, "SKILL.md")) || listed.has(name)) continue;
+    problems.push(`AGENTS.md skills list must repeat ${name}'s description: - \`${name}\` — ${skillDescription(name)}`);
+  }
+  if (problems.length > 0) fail(problems.join("\n       "));
+  pass(`AGENTS.md lists each shipped skill with its description (${shipped.length} skills)`);
+}
+
 // ---- Skills load through a harness command that records each use (feat-060, D-070) ----
 // Running a shell command is the one behavior every agent the harness supports shares, so
 // `npm run skill -- <name>` is how a skill is loaded: it prints SKILL.md unchanged and appends a
@@ -844,6 +875,11 @@ function ensureSkills() {
     const descriptionMatch = frontmatter[1].match(/^description:\s*(.+)$/m);
     if (!descriptionMatch || !descriptionMatch[1].trim()) {
       fail(`skill ${dir.name} frontmatter is missing a description`);
+    }
+    // An agent opens a skill only when its one-line description matches the task in front of
+    // it, so the description says when the skill is needed (feat-070, D-077).
+    if (!/\bwhen\b/i.test(descriptionMatch[1])) {
+      fail(`skill ${dir.name} description must say when to use the skill (contain the word "when"), e.g. "Use when ...": see the write-skill skill`);
     }
     if (!/^## When to Use/m.test(contents)) {
       fail(`skill ${dir.name} SKILL.md is missing a "## When to Use" section`);
@@ -4515,6 +4551,7 @@ switch (mode) {
     ensureCiRunsEvidenceCheck();
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
+    ensureAgentsListsSkillDescriptions();
     ensureAutonomyPolicy();
     ensureReviewFiles();
     // Last: the brief it measures reads the progress log and the autonomy policy, whose own
@@ -4611,6 +4648,11 @@ switch (mode) {
   }
   case "lint:agents-skill-command": {
     ensureAgentsLoadSkillsByCommand();
+    break;
+  }
+  case "lint:skills": {
+    ensureSkills();
+    ensureAgentsListsSkillDescriptions();
     break;
   }
   case "brief": {

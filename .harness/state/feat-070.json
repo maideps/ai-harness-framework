@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T23:41:10.182Z\",\"commit\":\"bd6f6e5\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":3787,\"log\":\".harness/logs/feat-070/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":335997,\"log\":\".harness/logs/feat-070/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":789628,\"log\":\".harness/logs/feat-070/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-070.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
+      "answer": "'Contain the word when': the frontmatter description matches /\\bwhen\\b/i, a whole word in any case, so 'Whenever' alone does not count. 'Start with when it applies': the description opens with the situation that calls for the skill (Use when/before/after ...); lint checks only the word, the write-skill skill and review check the opening. 'Shipped skill': a name in .harness/manifest.json shippedSkills. 'AGENTS.md's skills list': the bullet list under ## Skills in AGENTS.md, one line per skill, '- `<name>` — <description>'. 'Repeats' / 'matches': that line's text after the dash equals the skill's frontmatter description exactly.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Which inputs and edge cases does the behavior not cover (empty, missing, duplicate, very large, other platforms)?",
+      "answer": "A project skill (in skills/ but not in shippedSkills) must still contain when, but need not appear in AGENTS.md. With no AGENTS.md or no skills/ folder the AGENTS.md check is skipped, as the feat-060 check already does. A shipped skill whose folder is missing is already failed by the manifest's shippedSkills check. A missing description already fails lint before the when check. Longer descriptions grow AGENTS.md and the npm run skill list, both counted by the startup token budget (9000, feat-069): descriptions stay short enough that lint's budget check keeps passing. CRLF checkouts: frontmatter is read through readText, which normalises line endings.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What happens on each error case: what is reported, and what is left unchanged?",
+      "answer": "Lint fails naming the skill whose description has no when, and says to start it with when the skill applies (write-skill skill). Lint fails naming each shipped skill whose AGENTS.md line is missing or differs, printing the expected line. Lint is read-only: no file changes.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files and docs will the change touch, and which must stay untouched?",
+      "answer": "Touched: the description line of all 14 skills/*/SKILL.md, plus write-skill's guidance on writing one; AGENTS.md's Skills list; scripts/framework-check.mjs (ensureSkills gains the when check, a new check of the AGENTS.md list, a lint sub-mode for tests); .harness/selftest tests; skill fixtures in tests and scripts/adoption-matrix.mjs whose descriptions lack when; docs/USAGE.md and templates/docs/USAGE.md; DECISIONS.md; session note, PROGRESS.md, handoff, quality document. Untouched: feature_list.json's declaration and the skill bodies beyond write-skill's guidance.",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "The when rule and the AGENTS.md list are checked by lint and runner tests. The rewritten descriptions are checked by lint passing on every shipped skill. The write-skill guidance and the USAGE sentence are free text: a runner test asserts docs/USAGE.md, templates/docs/USAGE.md and skills/write-skill/SKILL.md each state the rule, and the fresh-context review reads them. The sessions 105-111 figure is motivation, not a requirement.",
+      "source": "feature_list.json"
+    }
+  ]
+}

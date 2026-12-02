@@ -1228,3 +1228,20 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: the cost of starting a session is a number in the repository, and growing it past the budget is a visible decision instead of drift.
 - Negative: the estimate leaves out reads the startup steps also name: the project docs (docs/ARCHITECTURE.md, docs/PRODUCT.md, docs/STANDARDS.md, README; about 14.7k tokens in this repository), the files an entry file asks for besides AGENTS.md, the feature_list.json entries the brief points to, and the agent's own system prompt. It is a floor, not the whole bill, and growth in those docs does not trip the budget; the brief part depends on the branch and working tree, so the number moves a little between runs.
+
+### D-077: A skill's description says when to use it, and AGENTS.md repeats it
+
+**Date:** 2026-12-02
+**Status:** accepted
+**Context:** An agent decides whether to open a skill from its one-line description alone. Most shipped descriptions said what a skill does ("Running the verification gates honestly…") rather than when it is needed, and in sessions 105 to 111 the review, testing and verification skills were never loaded although their work was done. AGENTS.md's skills list carried a second, shorter wording of each skill, so the two could drift apart.
+**Decision:**
+- Every shipped skill's description starts with when it applies, in the words a task usually arrives in ("Use before every commit and before calling a feature done…, when you run npm run check…"), then says what the skill does.
+- Lint requires every skill's description, project skills included, to contain the word `when` (a whole word, any case). It is a cheap proxy for "says when", not proof of a good description; the write-skill skill and review judge the rest.
+- AGENTS.md's skills list repeats each shipped skill's description word for word (`- \`<name>\` — <description>`), and lint checks it for the manifest's `shippedSkills`: only the list under `## Skills` counts, each skill appears there once, and every name listed there must be a skill folder. Project skills an adopter adds are not required in the list.
+**Alternatives considered:**
+- Require the description to start with "Use when" — rejected: "Use before …" and "Use after …" say when as well, and a fixed prefix would push every description into one shape.
+- Generate AGENTS.md's list from the skills — rejected: AGENTS.md is hand-written CORE prose; a check keeps it readable and still prevents drift.
+- Check every skill in AGENTS.md, project skills included — rejected: an adopter's AGENTS.md is overwritten by harness-upgrade, so it cannot hold their project skills.
+**Consequences:**
+- Positive: `npm run skill`, the SKILL.md frontmatter and AGENTS.md show the same trigger for each skill, and a new skill cannot land with a description that never says when.
+- Negative: an adopter's own project skill whose description lacks `when` fails lint after upgrading, until its description is rewritten. Longer descriptions raised the measured startup read from about 7140 to about 7780 tokens (AGENTS.md and the skills list), still within this repository's 9000 budget.

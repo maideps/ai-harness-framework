@@ -241,7 +241,7 @@ function runUpgradeTest() {
     writeFileSync(path.join(root, ".nvmrc"), "22.14.0\n", "utf8");
     write(
       "skills/project-skill/SKILL.md",
-      "---\nname: project-skill\ndescription: An adopter-owned project skill that must survive upgrades.\n---\n# Project Skill\n\n## When to Use\n\n- Project-specific work\n",
+      "---\nname: project-skill\ndescription: Use when checking that an adopter-owned project skill survives upgrades.\n---\n# Project Skill\n\n## When to Use\n\n- Project-specific work\n",
     );
     write("src/main.js", "// adopter product code\n");
     write("custom/note.txt", "adopter-owned\n");

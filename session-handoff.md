@@ -2,37 +2,38 @@
 
 ## Current Objective
 
-- Goal: Measured and capped cost of starting a session (feat-069).
-- Current status: feat-069 passing with bound evidence on 5bf8db4 (re-run after merging master), reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-070, feat-071 and feat-072 remain planned.
-- Branch / commit: `feat/feat-069-session-start-cost`
+- Goal: Skill descriptions say when to use each skill (feat-070).
+- Current status: feat-070 passing with bound evidence on bd6f6e5, reviewed by a fresh subagent (3 findings, all fixed); opened with npm run pr (auto-merge), branched from origin/master. feat-071 (depends on feat-070) and feat-072 remain planned; feat-072 runs in another worktree.
+- Branch / commit: `feat/feat-070-skill-descriptions`
 
 ## Completed This Session
 
-- [x] `npm run context-cost`: AGENTS.md, entry file, session brief, latest note and skills list, each with characters and tokens, and their sum.
-- [x] Optional `startupTokenBudget` in `.harness/manifest.json`, enforced by lint (three largest parts named); this repository's budget is 9000; not shipped to new adopters.
-- [x] D-076 with both measurements; USAGE (both copies), ARCHITECTURE, AGENTS.md mirrors, README.
+- [x] All 14 shipped skill descriptions start with when the skill applies, in the words a task arrives in.
+- [x] Lint: every skill description contains the word `when`; AGENTS.md's `## Skills` list repeats each shipped skill's description once, word for word, and names only existing skills (`lint:skills`).
+- [x] write-skill guidance, USAGE (both copies), AGENTS.md, README, D-077.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=feat-069 .harness/selftest/framework-check.selftest.mjs` | PASS | 4 tests |
-| Full verification | `npm run check` | PASS | before the feature commit; coverage 84.30% |
-| Feature gate | `npm run verify-feature -- feat-069` | PASS | Bound evidence on 5bf8db4, after merging master (feat-073) |
+| Feature tests | `node --test --test-name-pattern=feat-070 .harness/selftest/framework-check.selftest.mjs .harness/selftest/agent-guidance.selftest.mjs` | PASS | 4 tests |
+| Static checks | `npm run lint` | PASS | startup read about 7790 tokens, budget 9000 |
+| Feature gate | `npm run verify-feature -- feat-070` | PASS | Bound evidence on bd6f6e5 |
 
 ## Files Changed
 
-- `scripts/framework-check.mjs`, `scripts/create-harness.mjs`, `.harness/selftest/`, `.harness/manifest.json`, `.harness/reviews/feat-069.md`
-- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
+- `skills/*/SKILL.md`, `AGENTS.md`, `scripts/framework-check.mjs`, `scripts/adoption-matrix.mjs`, `.harness/selftest/`, `.harness/reviews/feat-070.md`
+- `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- D-076: the startup read is estimated in five parts at four characters per token; this repository caps it at 9000 (7438 measured plus 20%, rounded up to 500); adopters set their own.
+- D-077: descriptions say when (lint checks the word `when`, a proxy); AGENTS.md's Skills list repeats shipped skills' descriptions, checked by lint; project skills need not be listed.
 
 ## Blockers / Risks
 
-- The estimate is a floor: project docs, extra entry-file reads and the agent's system prompt are not counted.
-- feat-073 (PR #149) merged first; this branch merged master and its note is progress/119.
+- The `when` check is a proxy, not proof of a good description.
+- An adopter's project skill without `when` fails lint after upgrading until rewritten.
+- If feat-072's PR merges first, merge origin/master here, take the next free D-number and note number, and re-run the gate.
 
 ## Next Session Startup
 
@@ -42,4 +43,4 @@
 
 ## Recommended Next Step
 
-- Let the PR merge itself, then start the next feature in a new session with the prompt `npm run pr` prints.
+- Let the PR merge itself; the orchestrating session starts feat-071.

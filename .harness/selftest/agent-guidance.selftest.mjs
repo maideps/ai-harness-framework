@@ -15,6 +15,13 @@ test("agent startup instructions include project standards", () => {
   }
 });
 
+test("the usage guides and write-skill state that a skill description says when to use it (feat-070)", () => {
+  for (const file of ["docs/USAGE.md", "templates/docs/USAGE.md"]) {
+    assert.match(read(file), /every skill's `description` must contain the word `when`/);
+  }
+  assert.match(read("skills/write-skill/SKILL.md"), /must contain the word `when`/);
+});
+
 test("adoption guide puts project-specific agent rules in docs/STANDARDS.md", () => {
   for (const file of ["docs/USAGE.md", "templates/docs/USAGE.md"]) {
     const usage = read(file);

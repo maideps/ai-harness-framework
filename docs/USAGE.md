@@ -160,7 +160,7 @@ Traces are JSON files in `.harness/traces/`. They are runtime records, not evide
 
 ## Skills
 
-Reusable capability packs live in `skills/` — one folder per skill with a `SKILL.md` (frontmatter `name`/`description`, `When to Use`, workflow, quick-reference checklist). The lint layer validates every skill's structure.
+Reusable capability packs live in `skills/` — one folder per skill with a `SKILL.md` (frontmatter `name`/`description`, `When to Use`, workflow, quick-reference checklist). The lint layer validates every skill's structure, and every skill's `description` must contain the word `when`: an agent decides whether to open a skill from that one line, so it starts with when the skill applies, in the words a task usually arrives in ("Use before calling a feature done, when ..."). For each shipped skill (the manifest's `shippedSkills`), lint also checks that AGENTS.md's skills list repeats the description word for word (feat-070, D-077).
 
 Shipped skills: `feature-cycle` (one feature at a time), `verification` (honest gate runs), `session-handoff` (durable session ends), `adopt` (bootstrapping the harness), `parallel-lanes` (agent-proposed, human-approved parallel lanes), `release` (final pre-release pass), `commit` (focused commits), `review` (a fresh-context review before the gate), `testing` (tests per layer, acceptance tests first, visual and property-based checks), `update-docs` (docs-drift cleanup), `readme-review` (README contrasted with the repository), `write-skill` (the meta-skill for authoring new ones).
 
