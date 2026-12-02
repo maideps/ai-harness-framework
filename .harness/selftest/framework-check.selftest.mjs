@@ -5169,6 +5169,36 @@ test("shape: lists at most 20 files, the best matches first, and says how many m
   }
 });
 
+test("shape: matches a stem of five letters at a word start, snake_case and camelCase included; drops common words; binary files match on their path (feat-068)", () => {
+  const root = shapeFixture();
+  try {
+    write(root, "src/invoice_export.js", "// nothing else\n");
+    write(root, "src/exportInvoice.js", "// nothing else\n");
+    write(root, "src/state.js", "// the state of a session\n");
+    write(root, "src/reexported.js", "// reexported helpers\n");
+    write(root, "assets/invoice-logo.png", "\0PNG export\0");
+    write(root, "assets/blob.bin", "\0export invoice\0");
+    commitAll(root, "more files");
+    const result = run(root, "shape", ["Status of exported invoices that should never change"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Main words: status, exported, invoices, change$/m, "that, should and never are common words");
+    const files = result.stdout.split("Related files (tracked, at most 20):")[1].split(/\r?\nQuestions/)[0];
+    assert.match(files, /- src\/invoice_export\.js \(exported, invoices\)/);
+    assert.match(files, /- src\/exportInvoice\.js \(exported, invoices\)/);
+    assert.match(files, /- assets\/invoice-logo\.png \(invoices\)/, "a binary file matches on its path, not its contents");
+    assert.doesNotMatch(files, /state\.js/, "status keeps five letters: statu does not match state");
+    assert.doesNotMatch(files, /reexported\.js/, "a stem matches only at a word start");
+    assert.doesNotMatch(files, /blob\.bin/, "a binary file's contents are not read");
+    const none = run(root, "shape", ["it is what we do"]);
+    assert.equal(none.exit, 0, none.output);
+    assert.match(none.stdout, /^Main words: none$/m);
+    assert.match(none.stdout, /Related features:\r?\n {2}none/);
+    for (const question of SHAPE_QUESTION_LINES) assert.match(none.stdout, question);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("shape: outside a git repository it still lists features and decisions, and says why no files (feat-068)", () => {
   const root = featureListFixture([{ id: "feat-001", name: "Invoice export", behavior: "b", verification: "v", dependencies: [], layers: [] }]);
   try {

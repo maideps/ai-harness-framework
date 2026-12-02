@@ -1285,10 +1285,12 @@ function ideaWords(idea) {
 }
 
 // The idea words a text contains: a word in the text starts with the idea word's stem
-// (clarifyFlags' prefix rule), so invoices matches invoice but turn does not match return.
+// (clarifyFlags' prefix rule, five letters kept at least), so invoices matches invoice but
+// turn does not match return, nor status state. A word starts after any character that is
+// not a letter or digit (invoice_export) and at a camelCase hump (exportInvoice).
 function matchedWords(words, text) {
-  const lower = text.toLowerCase();
-  return words.filter((word) => new RegExp(`\\b${word.slice(0, Math.max(4, word.length - 2))}`).test(lower));
+  const lower = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.filter((word) => new RegExp(`(?<![a-z0-9])${word.slice(0, Math.max(5, word.length - 2))}`).test(lower));
 }
 
 // Items with the words each matches, most words first; stable, so ties keep their order.

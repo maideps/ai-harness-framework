@@ -4,7 +4,7 @@
   "clarifications": [
     {
       "question": "What are an idea's 'main words', and when does a feature, decision or file 'share words' or 'match' them?",
-      "answer": "The idea's words of four or more letters, lowercased, without common words (the clarify step's COMMON_WORDS plus short function words such as that, with, from, this, when, what), each once. A word matches a text when the text, lowercased, contains its stem: the word without its last two letters, at least four letters kept (invoices matches invoice), the same prefix rule clarifyFlags uses to match behavior words to verification text. A feature matches on its id, name and behavior; a decision is a ### D-NNN: entry of DECISIONS.md (heading and body); a file on its tracked path or its contents.",
+      "answer": "The idea's words of four or more letters, lowercased, without common words (the clarify step's COMMON_WORDS plus short function words such as that, with, from, this, when, what), each once. A word matches a text when a word of the text starts with its stem: the word without its last two letters, at least five letters kept (invoices matches invoice, status does not match state), the same prefix rule clarifyFlags uses to match behavior words to verification text. A word of the text starts after any character that is not a letter or digit (so invoice_export holds export) and at a camelCase hump (exportInvoice holds invoice), so turn does not match return. A feature matches on its id, name and behavior; a decision is a ### D-NNN: entry of DECISIONS.md (heading and body); a file on its tracked path or its contents.",
       "source": "scripts/framework-check.mjs"
     },
     {
