@@ -158,7 +158,7 @@ Skills are reusable capability packs in `skills/` — one folder per skill, each
 - `readme-review` — Use when a feature has passed the gate, or lint reports a README problem: contrast README.md with the repository so it says exactly what the app does now, nothing more, nothing less.
 - `write-skill` — Use when adding a skill or rewriting a skill's description: the SKILL.md format, how to write a description that says when to load it, and how lint validates it.
 
-Skill structure is validated by the lint layer, including that each description says when to use the skill and matches this list; see the `write-skill` skill for the format.
+Project skills may be added under `skills/` and need not appear in this list. The lint layer validates every skill's structure and that its description says when to use it, and checks that this list repeats each shipped skill's description; see the `write-skill` skill for the format.
 
 ## End of Session
 

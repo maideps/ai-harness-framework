@@ -546,17 +546,30 @@ function ensureAgentsLoadSkillsByCommand() {
 
 // AGENTS.md's skills list repeats each shipped skill's description word for word, so an agent
 // reading only AGENTS.md sees the same "when" as `npm run skill` prints (feat-070, D-077).
-// Project skills an adopter adds are not required in the list.
+// Only the list under "## Skills" counts. Project skills an adopter adds are not required in it,
+// but every line it has must name an existing skill and repeat that skill's description.
 function ensureAgentsListsSkillDescriptions() {
   if (!existsSync("AGENTS.md") || !existsSync("skills") || !existsSync(".harness/manifest.json")) return;
   const shipped = readJson(".harness/manifest.json").shippedSkills;
   if (!Array.isArray(shipped)) return;
-  const lines = new Set(readText("AGENTS.md").split(/\r?\n/));
+  const section = readText("AGENTS.md").split(/\r?\n## /).find((part) => part.startsWith("Skills\n") || part.startsWith("Skills\r\n")) ?? "";
+  const listed = new Map();
+  for (const line of section.split(/\r?\n/)) {
+    const match = line.match(/^- `([^`]+)` — /);
+    if (match) listed.set(match[1], [...(listed.get(match[1]) ?? []), line]);
+  }
   const problems = [];
-  for (const name of shipped) {
-    if (!existsSync(path.join("skills", name, "SKILL.md"))) continue;
+  for (const [name, lines] of listed) {
+    if (!existsSync(path.join("skills", name, "SKILL.md"))) {
+      problems.push(`AGENTS.md skills list names ${name}, which is not a skill folder under skills/`);
+      continue;
+    }
     const expected = `- \`${name}\` — ${skillDescription(name)}`;
-    if (!lines.has(expected)) problems.push(`AGENTS.md skills list must repeat ${name}'s description: ${expected}`);
+    if (lines.length > 1 || lines[0] !== expected) problems.push(`AGENTS.md skills list must have ${name} once, repeating its description: ${expected}`);
+  }
+  for (const name of shipped) {
+    if (!existsSync(path.join("skills", name, "SKILL.md")) || listed.has(name)) continue;
+    problems.push(`AGENTS.md skills list must repeat ${name}'s description: - \`${name}\` — ${skillDescription(name)}`);
   }
   if (problems.length > 0) fail(problems.join("\n       "));
   pass(`AGENTS.md lists each shipped skill with its description (${shipped.length} skills)`);

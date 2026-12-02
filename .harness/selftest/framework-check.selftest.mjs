@@ -4170,11 +4170,26 @@ test("lint: AGENTS.md must list each shipped skill with its description word for
     write(root, "skills/alpha/SKILL.md", `---\nname: alpha\ndescription: Use when alpha is needed.${body}`);
     write(root, "skills/local/SKILL.md", `---\nname: local\ndescription: Use when the project says so.${body}`);
     write(root, ".harness/manifest.json", JSON.stringify({ shippedSkills: ["alpha"] }));
-    write(root, "AGENTS.md", "# Agents\n\n- `alpha` — the alpha skill\n");
+    const good = "- `alpha` — Use when alpha is needed.";
+    write(root, "AGENTS.md", "# Agents\n\n## Skills\n\n- `alpha` — the alpha skill\n");
     let result = run(root, "lint:skills");
     assert.equal(result.exit, 1);
-    assert.match(result.output, /AGENTS\.md skills list must repeat alpha's description: - `alpha` — Use when alpha is needed\./);
-    write(root, "AGENTS.md", "# Agents\r\n\r\n- `alpha` — Use when alpha is needed.\r\n");
+    assert.match(result.output, /AGENTS\.md skills list must have alpha once, repeating its description: - `alpha` — Use when alpha is needed\./);
+    // Only the list under ## Skills counts: the right line elsewhere does not hide a missing one.
+    write(root, "AGENTS.md", `# Agents\n\n${good}\n\n## Skills\n\nNone yet.\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list must repeat alpha's description/);
+    // A stale duplicate, and a line for a skill that no longer exists.
+    write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${good}\n- \`alpha\` — old wording\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /must have alpha once/);
+    write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${good}\n- \`gone\` — Use when gone.\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list names gone, which is not a skill folder under skills\//);
+    write(root, "AGENTS.md", `# Agents\r\n\r\n## Skills\r\n\r\n${good}\r\n\r\n## Next\r\n\r\n- \`alpha\` — elsewhere, not checked\r\n`);
     result = run(root, "lint:skills");
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /AGENTS\.md lists each shipped skill with its description \(1 skills\)/);
@@ -4184,10 +4199,13 @@ test("lint: AGENTS.md must list each shipped skill with its description word for
 });
 
 test("lint: every shipped skill says when to use it and AGENTS.md repeats each description (feat-070)", () => {
-  const result = run(path.resolve(path.dirname(RUNNER), ".."), "lint:skills");
+  // An adopter's project skills count among the skills validated, not among the shipped ones.
+  const repo = path.resolve(path.dirname(RUNNER), "..");
+  const result = run(repo, "lint:skills");
   assert.equal(result.exit, 0, result.output);
-  const shipped = JSON.parse(readFileSync(path.resolve(path.dirname(RUNNER), "..", ".harness", "manifest.json"), "utf8")).shippedSkills;
-  assert.match(result.output, new RegExp(`Skills validated \\(${shipped.length} skills\\)`));
+  const folders = readdirSync(path.join(repo, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith("."));
+  const shipped = JSON.parse(readFileSync(path.join(repo, ".harness", "manifest.json"), "utf8")).shippedSkills;
+  assert.match(result.output, new RegExp(`Skills validated \\(${folders.length} skills\\)`));
   assert.match(result.output, new RegExp(`AGENTS\\.md lists each shipped skill with its description \\(${shipped.length} skills\\)`));
 });
 

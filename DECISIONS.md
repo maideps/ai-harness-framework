@@ -1237,7 +1237,7 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Decision:**
 - Every shipped skill's description starts with when it applies, in the words a task usually arrives in ("Use before every commit and before calling a feature done…, when you run npm run check…"), then says what the skill does.
 - Lint requires every skill's description, project skills included, to contain the word `when` (a whole word, any case). It is a cheap proxy for "says when", not proof of a good description; the write-skill skill and review judge the rest.
-- AGENTS.md's skills list repeats each shipped skill's description word for word (`- \`<name>\` — <description>`), and lint checks it for the manifest's `shippedSkills`. Project skills an adopter adds are not required in the list.
+- AGENTS.md's skills list repeats each shipped skill's description word for word (`- \`<name>\` — <description>`), and lint checks it for the manifest's `shippedSkills`: only the list under `## Skills` counts, each skill appears there once, and every name listed there must be a skill folder. Project skills an adopter adds are not required in the list.
 **Alternatives considered:**
 - Require the description to start with "Use when" — rejected: "Use before …" and "Use after …" say when as well, and a fixed prefix would push every description into one shape.
 - Generate AGENTS.md's list from the skills — rejected: AGENTS.md is hand-written CORE prose; a check keeps it readable and still prevents drift.
