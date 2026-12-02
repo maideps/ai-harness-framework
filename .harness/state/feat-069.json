@@ -1,0 +1,36 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T22:31:41.113Z\",\"commit\":\"5bf8db4\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1612,\"log\":\".harness/logs/feat-069/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":236815,\"log\":\".harness/logs/feat-069/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":579097,\"log\":\".harness/logs/feat-069/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-069.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What are 'the agent's entry file when it only points to AGENTS.md', 'the session brief's output', 'the latest session note' and 'the skills list', as measured parts?",
+      "answer": "Five parts, in this order. AGENTS.md: the file's text. Entry file: CLAUDE.md, GEMINI.md and codex.md are the per-agent entry files the harness ships (lint requires all three); each is a short shim that names AGENTS.md and says to read it. One agent reads one of them, so the estimate counts one: the largest that exists, names AGENTS.md and is not AGENTS.md itself (same text, as a symlink or a copy would be, is already counted). The part is labelled with the file it counted; none qualifying counts 0. Session brief: the text npm run brief prints (sessionBrief), without the open-pull-request line, which needs gh and the network; lint must stay offline and fast, and command and lint must report the same total. Latest session note: the highest-numbered progress/NNN-YYYY-MM-DD.md (progressSessions().at(-1)); none counts 0. Skills list: the lines npm run skill prints with no name, one per skill under skills/ ('  <name> — <description>'), without the header line; no skills counts 0.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "How exactly are characters and tokens counted, and how is the total formed?",
+      "answer": "Characters are the JavaScript string length of each part's text read as UTF-8, with CRLF normalised to LF (normalizeEol) so a Windows checkout measures the same as Linux CI. Each part's tokens are ceil(characters / 4); the total is the sum of the parts' tokens, so the printed total always equals the sum of the printed parts. Output: one line per part with its label, characters and tokens, then the total, then the budget line when .harness/manifest.json sets one. context-cost exits 0 whatever the total; only lint enforces the budget.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What does lint do with startupTokenBudget, including missing and invalid values?",
+      "answer": "No .harness/manifest.json or no startupTokenBudget key: no check and no output line. A value that is not a positive integer fails lint ('manifest startupTokenBudget must be a positive integer'), the way lanePortBase is validated. Total above the budget fails lint with the total, the budget and the three largest parts by tokens, largest first, each with its tokens. Total at or below the budget passes with the total and the budget. The check runs last in lint, after the progress-log and autonomy checks, since the brief reads both and their own checks report a malformed file better.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Does the budget ship to adopters, and what margin is the framework's budget set with?",
+      "answer": "The budget is this repository's: create-harness copies .harness/manifest.json into a new adopter, and instantiateManifest already drops frameworkRepository there, so it also drops startupTokenBudget; a fresh adopter has no budget (no check) until it sets one from its own measurement. harness-upgrade keeps an adopter's own manifest keys and refreshes only FRAMEWORK_MANIFEST_KEYS, so it neither adds nor overwrites an adopter's budget; startupTokenBudget is not added to that list. The framework's budget is the measured total plus 20%, rounded up to the next 500 tokens: room for the brief and session notes to vary from session to session, while a sustained growth of AGENTS.md or the skills list fails lint and has to be a decision. Both measurements and the margin go in a new DECISIONS.md entry.",
+      "source": "scripts/create-harness.mjs"
+    },
+    {
+      "question": "Which files does the change touch, and which stay untouched?",
+      "answer": "scripts/framework-check.mjs (context-cost mode, lint:context-cost sub-mode, the budget check in lint, sessionBrief returning its text with the pull-request lookup optional, help), package.json and Makefile (context-cost mirror), scripts/create-harness.mjs (drop startupTokenBudget from a fresh adopter's manifest), .harness/manifest.json (startupTokenBudget), DECISIONS.md (new entry with both measurements), docs/USAGE.md and templates/docs/USAGE.md (the estimate and the budget), AGENTS.md (mirrors line), docs/ARCHITECTURE.md (runner modes), docs/HARNESS.md (regenerated), the runner, create-harness and harness-upgrade selftests, README.md and docs/quality-document.md at the end. feature_list.json's declaration stays untouched; the AGENTS.md startup steps are not reworded (measuring them is the feature, shrinking them is not).",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Is every behavior sentence checked by the verification?",
+      "answer": "The parts and the total equal to their sum, the budget failing lint naming the largest part, passing above the total and no check without a budget are runner tests on a fixture with known file sizes, as declared. The decision record's two measurements are read in review and named in the verification. USAGE and its template explaining the estimate and budget are read, not tested; lint checks the command names they cite exist. That the measurement matches what a real agent reads is not checkable by the harness and is stated as an estimate.",
+      "source": "feature_list.json"
+    }
+  ]
+}

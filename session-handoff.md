@@ -2,36 +2,37 @@
 
 ## Current Objective
 
-- Goal: Shape ranks related items by rare words and caps every list (feat-073).
-- Current status: feat-073 passing with bound evidence on af04ef9, reviewed by a fresh subagent (3 findings: 2 fixed, 1 accepted); opened with npm run pr (auto-merge), on a branch cut from origin/master. feat-069 runs in parallel in the main checkout; feat-070..072 remain planned.
-- Branch / commit: `feat/feat-073-shape-ranking`
+- Goal: Measured and capped cost of starting a session (feat-069).
+- Current status: feat-069 passing with bound evidence on 5bf8db4 (re-run after merging master), reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-070, feat-071 and feat-072 remain planned.
+- Branch / commit: `feat/feat-069-session-start-cost`
 
 ## Completed This Session
 
-- [x] feat-073 declared as the maintainer approved it (own commit).
-- [x] `npm run shape` ranks each list by log(N/df) of the matched words, compared exactly; zero scores dropped; features and decisions capped at 10, files at 20, each with "… and N more".
-- [x] Shape skill, USAGE (both copies), ARCHITECTURE, README.
+- [x] `npm run context-cost`: AGENTS.md, entry file, session brief, latest note and skills list, each with characters and tokens, and their sum.
+- [x] Optional `startupTokenBudget` in `.harness/manifest.json`, enforced by lint (three largest parts named); this repository's budget is 9000; not shipped to new adopters.
+- [x] D-076 with both measurements; USAGE (both copies), ARCHITECTURE, AGENTS.md mirrors, README.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=shape .harness/selftest/framework-check.selftest.mjs` | PASS | 9 tests |
-| Feature gate | `npm run verify-feature -- feat-073` | PASS | Bound evidence on af04ef9 |
+| Feature tests | `node --test --test-name-pattern=feat-069 .harness/selftest/framework-check.selftest.mjs` | PASS | 4 tests |
+| Full verification | `npm run check` | PASS | before the feature commit; coverage 84.30% |
+| Feature gate | `npm run verify-feature -- feat-069` | PASS | Bound evidence on 5bf8db4, after merging master (feat-073) |
 
 ## Files Changed
 
-- `feature_list.json`, `scripts/framework-check.mjs`, `.harness/selftest/framework-check.selftest.mjs`, `.harness/reviews/feat-073.md`
-- `skills/shape/SKILL.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `README.md`, `docs/quality-document.md`
+- `scripts/framework-check.mjs`, `scripts/create-harness.mjs`, `.harness/selftest/`, `.harness/manifest.json`, `.harness/reviews/feat-069.md`
+- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- None new: the ranking is the approved declaration, not a new architectural choice.
+- D-076: the startup read is estimated in five parts at four characters per token; this repository caps it at 9000 (7438 measured plus 20%, rounded up to 500); adopters set their own.
 
 ## Blockers / Risks
 
-- A rare word in an unrelated item still ranks it high; each line names its words.
-- PROGRESS.md and the session number may conflict with feat-069's branch; whichever merges second regenerates PROGRESS.md.
+- The estimate is a floor: project docs, extra entry-file reads and the agent's system prompt are not counted.
+- feat-073 (PR #149) merged first; this branch merged master and its note is progress/119.
 
 ## Next Session Startup
 
@@ -41,4 +42,4 @@
 
 ## Recommended Next Step
 
-- Let the PR merge itself, then start feat-069 in a new session with the prompt `npm run pr` prints.
+- Let the PR merge itself, then start the next feature in a new session with the prompt `npm run pr` prints.

@@ -487,6 +487,7 @@ test("harness-upgrade: refreshes the shipped skills and never touches a project 
     assert.ok(shipped.includes("shape"), "the shape skill ships to adopters (feat-068)");
     assert.ok(report.overwritten.includes("skills/shape/"), JSON.stringify(report.overwritten));
     assert.ok(report.missingScripts.some(({ name }) => name === "shape"), "an adopter without the shape command is told to add it (feat-068)");
+    assert.ok(report.missingScripts.some(({ name }) => name === "context-cost"), "an adopter without the context-cost command is told to add it (feat-069)");
     for (const name of shipped) {
       assert.equal(readFileSync(path.join(root, "skills", name, "SKILL.md"), "utf8"), harnessFile(`skills/${name}/SKILL.md`));
     }

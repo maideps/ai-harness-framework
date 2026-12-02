@@ -5315,3 +5315,127 @@ test("shape: equal scores from different words tie exactly and keep the list's o
     cleanup(root);
   }
 });
+
+// ---- context-cost and startupTokenBudget (feat-069) ----
+
+// Known sizes: AGENTS.md is four 100-character lines written with CRLF (400 characters counted,
+// 100 tokens); GEMINI.md is the largest entry file that names AGENTS.md (22 characters, 6
+// tokens); codex.md is larger but never names AGENTS.md, so it is not an entry file here.
+function contextCostFixture() {
+  const root = progressFixture([{ number: 1, date: "2026-10-01" }, { number: 2, date: "2026-10-02" }], [{ id: "feat-001", name: "One", state: "planned" }]);
+  write(root, "AGENTS.md", `# AGENTS.md ${"a".repeat(87)}\r\n`.repeat(4));
+  write(root, "CLAUDE.md", "See AGENTS.md\n");
+  write(root, "GEMINI.md", "Read AGENTS.md first.\n");
+  write(root, "codex.md", `${"z".repeat(300)}\n`);
+  write(root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Use alpha for a.\n---\n# alpha\n");
+  write(root, "skills/beta/SKILL.md", "---\nname: beta\ndescription: Use beta for b.\n---\n# beta\n");
+  return root;
+}
+
+const NO_GIT = (root) => ({ GIT_CEILING_DIRECTORIES: path.dirname(root) });
+
+function costParts(stdout) {
+  return [...stdout.matchAll(/^ {2}(.+?) +(\d+) chars +(\d+) tokens$/gm)].map(([, label, chars, tokens]) => ({ label, chars: Number(chars), tokens: Number(tokens) }));
+}
+
+test("context-cost: prints AGENTS.md, the entry file, the brief, the latest note and the skills list, and a total equal to their sum (feat-069)", () => {
+  const root = contextCostFixture();
+  try {
+    const result = run(root, "context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 0, result.output);
+    const parts = costParts(result.stdout);
+    assert.deepEqual(parts.map((part) => part.label), [
+      "AGENTS.md",
+      "entry file (GEMINI.md)",
+      "session brief (npm run brief)",
+      "latest session note (progress/002-2026-10-02.md)",
+      "skills list (2 skills)",
+    ]);
+    assert.deepEqual(parts[0], { label: "AGENTS.md", chars: 400, tokens: 100 }, "CRLF counts as LF");
+    assert.deepEqual(parts[1], { label: "entry file (GEMINI.md)", chars: 22, tokens: 6 }, "the largest file naming AGENTS.md, rounded up");
+    const brief = run(root, "brief", [], NO_GIT(root));
+    assert.equal(parts[2].chars, brief.stdout.replace(/\r?\n$/, "").length, "the brief is measured as npm run brief prints it");
+    const note = "### Session 002 — 2026-10-02 — Session 002\n\n- Session notes.\n";
+    assert.equal(parts[3].chars, note.length);
+    const skills = "  alpha — Use alpha for a.\n  beta — Use beta for b.";
+    assert.equal(parts[4].chars, skills.length, "one line per skill, no header");
+    for (const part of parts) assert.equal(part.tokens, Math.ceil(part.chars / 4), part.label);
+    const total = Number(result.stdout.match(/^Total: (\d+) tokens$/m)[1]);
+    assert.equal(total, parts.reduce((sum, part) => sum + part.tokens, 0));
+    assert.doesNotMatch(result.stdout, /Budget:/, "no budget, no budget line");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("context-cost: an entry file with AGENTS.md's own text and missing notes and skills count 0 (feat-069)", () => {
+  const root = progressFixture([], [{ id: "feat-001", name: "One", state: "planned" }]);
+  try {
+    write(root, "AGENTS.md", "Read AGENTS.md.\n");
+    write(root, "CLAUDE.md", "Read AGENTS.md.\n");
+    const parts = costParts(run(root, "context-cost", [], NO_GIT(root)).stdout);
+    assert.deepEqual(parts.filter((part) => part.tokens === 0).map((part) => part.label), ["entry file (none)", "latest session note (none)", "skills list (0 skills)"]);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: startupTokenBudget below the total fails naming the largest part; at or above it passes; none means no check (feat-069)", () => {
+  const root = contextCostFixture();
+  try {
+    const total = Number(run(root, "context-cost", [], NO_GIT(root)).stdout.match(/^Total: (\d+) tokens$/m)[1]);
+    let result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 0, result.output);
+    assert.equal(result.output, "", "no manifest: no check");
+    write(root, ".harness/manifest.json", JSON.stringify({ harness: "x" }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 0, result.output);
+    assert.equal(result.output, "", "no budget: no check");
+
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: total - 1 }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, new RegExp(`about ${total} tokens, over startupTokenBudget ${total - 1}`));
+    const parts = costParts(run(root, "context-cost", [], NO_GIT(root)).stdout);
+    const largest = [...parts].sort((a, b) => b.tokens - a.tokens).slice(0, 3).map((part) => `${part.label} ${part.tokens}`).join(", ");
+    assert.ok(largest.startsWith("AGENTS.md 100, "), largest);
+    assert.ok(result.output.includes(`largest parts: ${largest} (npm run context-cost`), "the three largest parts, largest first, and no more");
+    assert.match(run(root, "context-cost", [], NO_GIT(root)).stdout, new RegExp(`^Budget: ${total - 1} tokens .* over`, "m"));
+
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: total }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, new RegExp(`PASS: .*about ${total} tokens, within startupTokenBudget ${total}`));
+
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: "9000" }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /startupTokenBudget must be a positive integer/);
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: 0 }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /startupTokenBudget must be a positive integer/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("context-cost and its lint check never ask gh: the brief is measured without the open-pull-request line (feat-069)", () => {
+  const repo = prFixture();
+  try {
+    assert.equal(run(repo.root, "pr", [], repo.env).exit, 0);
+    const brief = run(repo.root, "brief", [], repo.env).stdout;
+    assert.match(brief, /^Pull request already open for feat\/x/m, "the fixture's branch has an open pull request");
+    const calls = repo.calls().length;
+    const cost = run(repo.root, "context-cost", [], repo.env);
+    assert.equal(cost.exit, 0, cost.output);
+    const briefPart = costParts(cost.stdout).find((part) => part.label.startsWith("session brief"));
+    const withoutPr = brief.replace(/\r?\n$/, "").split(/\r?\n/).filter((line) => !line.startsWith("Pull request already open")).join("\n");
+    assert.equal(briefPart.chars, withoutPr.length);
+    write(repo.root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: 1 }));
+    assert.equal(run(repo.root, "lint:context-cost", [], repo.env).exit, 1);
+    assert.equal(repo.calls().length, calls, "neither context-cost nor lint called gh");
+  } finally {
+    repo.done();
+  }
+});

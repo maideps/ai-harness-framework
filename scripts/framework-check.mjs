@@ -333,7 +333,9 @@ function noteField(text, label) {
   return value.length > 400 ? `${value.slice(0, 397)}...` : value;
 }
 
-function sessionBrief() {
+// lookupPullRequest: false leaves out the open-pull-request line, which asks gh over the network;
+// context-cost measures the brief that way so lint stays offline (feat-069).
+function sessionBrief({ lookupPullRequest = true } = {}) {
   const clip = (text, length = 200) => (text && text.length > length ? `${text.slice(0, length - 3)}...` : text ?? "");
   const lines = ["=== Session brief ==="];
   if (isGitRepo()) {
@@ -343,7 +345,7 @@ function sessionBrief() {
     // A session started by mistake on finished work notices it (feat-067). Only off the default
     // branch and with an origin to ask about; a missing or failing gh prints nothing.
     const branch = getCurrentBranch();
-    if (branch && branch !== defaultBranchName() && gitCapture(["remote", "get-url", "origin"]) !== null) {
+    if (lookupPullRequest && branch && branch !== defaultBranchName() && gitCapture(["remote", "get-url", "origin"]) !== null) {
       const { url } = openPullRequestFor(branch, { timeoutMs: 5000 });
       if (url) lines.push(`Pull request already open for ${branch}: ${url} — its work is proposed; to start a new feature, use npm run next instead of continuing here`);
     }
@@ -405,7 +407,7 @@ function sessionBrief() {
     }
   }
   lines.push("Details: feature_list.json for the features above; progress/ for earlier sessions.");
-  console.log(lines.join(EOL));
+  return lines.join(EOL);
 }
 
 function updateProgress() {
@@ -645,6 +647,72 @@ function warnUnlistedSkills(latest) {
   if (missing.length > 0) {
     console.log(`  [WARN] progress/${latest.filename} Skills used leaves out skills loaded this session: ${missing.join(", ")}`);
   }
+}
+
+// ---- What starting a session costs, and its cap (feat-069) ----
+// An estimate of the tokens an agent reads before its first change, following AGENTS.md's
+// startup steps: AGENTS.md, the entry file that sends the agent there, the session brief, the
+// latest session note and the skills list. About four characters per token, CRLF counted as LF
+// so every platform measures the same. Each part rounds up on its own and the total is their
+// sum, so the printed numbers always add up.
+
+const ENTRY_FILES = ["CLAUDE.md", "GEMINI.md", "codex.md"];
+const CHARS_PER_TOKEN = 4;
+
+function startupParts() {
+  const textOf = (file) => (existsSync(file) ? normalizeEol(readText(file)) : "");
+  const agents = textOf("AGENTS.md");
+  // An agent reads one entry file; the largest shim that sends it to AGENTS.md is the worst case.
+  // One with AGENTS.md's own text (a symlink or a copy) is AGENTS.md, already counted.
+  const entry = ENTRY_FILES.map((file) => ({ file, text: textOf(file) }))
+    .filter(({ text }) => text.includes("AGENTS.md") && text !== agents)
+    .sort((a, b) => b.text.length - a.text.length)[0];
+  const latest = progressSessions().at(-1);
+  const skillLines = [];
+  printSkillList((line) => skillLines.push(line));
+  const parts = [
+    { label: "AGENTS.md", text: agents },
+    { label: `entry file (${entry ? entry.file : "none"})`, text: entry?.text ?? "" },
+    { label: "session brief (npm run brief)", text: sessionBrief({ lookupPullRequest: false }) },
+    { label: `latest session note (${latest ? `progress/${latest.filename}` : "none"})`, text: latest ? textOf(path.join("progress", latest.filename)) : "" },
+    { label: `skills list (${skillLines.length} skills)`, text: skillLines.join(EOL) },
+  ];
+  return parts.map(({ label, text }) => ({ label, chars: text.length, tokens: Math.ceil(text.length / CHARS_PER_TOKEN) }));
+}
+
+function startupTokenBudget() {
+  if (!existsSync(".harness/manifest.json")) return null;
+  const manifest = readJson(".harness/manifest.json");
+  if (!("startupTokenBudget" in manifest)) return null;
+  if (!Number.isInteger(manifest.startupTokenBudget) || manifest.startupTokenBudget < 1) {
+    fail("manifest startupTokenBudget must be a positive integer");
+  }
+  return manifest.startupTokenBudget;
+}
+
+function printContextCost() {
+  const parts = startupParts();
+  const total = parts.reduce((sum, part) => sum + part.tokens, 0);
+  const width = Math.max(...parts.map((part) => part.label.length));
+  console.log(`=== Starting a session: about ${CHARS_PER_TOKEN} characters per token ===`);
+  for (const part of parts) {
+    console.log(`  ${part.label.padEnd(width)}  ${String(part.chars).padStart(7)} chars  ${String(part.tokens).padStart(6)} tokens`);
+  }
+  console.log(`Total: ${total} tokens`);
+  const budget = startupTokenBudget();
+  if (budget !== null) console.log(`Budget: ${budget} tokens (startupTokenBudget in .harness/manifest.json) — ${total > budget ? "over; npm run lint fails" : "within"}`);
+}
+
+function ensureStartupTokenBudget() {
+  const budget = startupTokenBudget();
+  if (budget === null) return;
+  const parts = startupParts();
+  const total = parts.reduce((sum, part) => sum + part.tokens, 0);
+  if (total > budget) {
+    const largest = [...parts].sort((a, b) => b.tokens - a.tokens).slice(0, 3);
+    fail(`starting a session reads about ${total} tokens, over startupTokenBudget ${budget} in .harness/manifest.json; largest parts: ${largest.map((part) => `${part.label} ${part.tokens}`).join(", ")} (npm run context-cost lists every part)`);
+  }
+  pass(`Starting a session reads about ${total} tokens, within startupTokenBudget ${budget}`);
 }
 
 // Every mistake caught in a session must become a check, or say why it cannot (feat-042,
@@ -4401,6 +4469,7 @@ function printHelp() {
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
   console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
   console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
+  console.log("  context-cost     About how many tokens an agent reads to start a session, part by part; lint caps it at startupTokenBudget");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
@@ -4448,6 +4517,9 @@ switch (mode) {
     ensureAgentsLoadSkillsByCommand();
     ensureAutonomyPolicy();
     ensureReviewFiles();
+    // Last: the brief it measures reads the progress log and the autonomy policy, whose own
+    // checks above report a malformed file better.
+    ensureStartupTokenBudget();
     pass("Harness files, JSON manifests, and framework docs are present");
     break;
   }
@@ -4542,7 +4614,15 @@ switch (mode) {
     break;
   }
   case "brief": {
-    sessionBrief();
+    console.log(sessionBrief());
+    break;
+  }
+  case "context-cost": {
+    printContextCost();
+    break;
+  }
+  case "lint:context-cost": {
+    ensureStartupTokenBudget();
     break;
   }
   case "progress-migrate": {
