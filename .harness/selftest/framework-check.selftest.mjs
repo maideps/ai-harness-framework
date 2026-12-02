@@ -5059,3 +5059,155 @@ test("brief: no origin, detached HEAD, a failing, garbled or hung gh print no pu
     repo.done();
   }
 });
+
+// ---- feat-068: from a vague idea to a feature declaration ---------------------------------
+
+function shapeFixture() {
+  const root = featureListFixture([
+    { id: "feat-001", name: "Invoice export", behavior: "The export command writes a CSV file of every invoice.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Login page", behavior: "A user signs in with a password.", verification: "v", dependencies: [], layers: [] },
+  ]);
+  write(root, "DECISIONS.md", "# Decisions\n\n### D-001: Invoices are exported as CSV\n\nSpreadsheets read it.\n\n### D-002: Sessions last a day\n\nShort enough.\n");
+  write(root, "src/billing.js", "// adds up an invoice\nfunction total(lines) { return 0; }\n");
+  write(root, "src/export/run.js", "// writes the file\n");
+  write(root, "src/auth.js", "function signIn() {}\n");
+  git(root, "init", "-q", "-b", "master");
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  commitAll(root, "base");
+  return root;
+}
+
+// Every file under root but .git, with its content, to show a command wrote nothing.
+function snapshot(root) {
+  const files = {};
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== ".git") walk(full);
+      } else {
+        files[path.relative(root, full)] = readFileSync(full, "utf8");
+      }
+    }
+  };
+  walk(root);
+  return files;
+}
+
+const SHAPE_QUESTION_LINES = [
+  /1\. What problem does it solve, and for whom\?/,
+  /2\. What does done look like from outside/,
+  /3\. What is out of scope\?/,
+  /4\. What must not change\?/,
+  /5\. How will it be verified/,
+  /6\. What does it depend on/,
+];
+
+test("shape: lists the features, decisions and files an idea's words appear in, and the fixed questions, writing nothing (feat-068)", () => {
+  const root = shapeFixture();
+  try {
+    const before = snapshot(root);
+    const result = run(root, "shape", ["export invoices for the accountant"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Main words: export, invoices, accountant$/m);
+    const section = (title) => result.stdout.split(title)[1]?.split(/\r?\n(?=\S)/)[0] ?? "";
+    const features = section("Related features:");
+    assert.match(features, /- feat-001 Invoice export \(export, invoices\)/);
+    assert.doesNotMatch(features, /feat-002/);
+    const decisions = section("Related decisions (DECISIONS.md):");
+    assert.match(decisions, /- D-001: Invoices are exported as CSV \(export, invoices\)/);
+    assert.doesNotMatch(decisions, /D-002/);
+    const files = section("Related files (tracked, at most 20):");
+    assert.match(files, /- src\/billing\.js \(invoices\)/, "matched on its contents");
+    assert.match(files, /- src\/export\/run\.js \(export\)/, "matched on its path");
+    assert.doesNotMatch(files, /auth\.js|feature_list\.json|DECISIONS\.md/, "unrelated files and the two lists already shown are left out");
+    for (const question of SHAPE_QUESTION_LINES) assert.match(result.stdout, question);
+    assert.match(result.stdout, /human approves the declaration before it is added/);
+    assert.match(result.stdout, /npm run add-feature -- <id> <name> --behavior <text> --verification <text>/);
+    assert.match(result.stdout, /npm run clarify -- <id>/);
+    assert.deepEqual(snapshot(root), before, "shape changes no file");
+    assert.equal(git(root, "status", "--porcelain"), "");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: an idea that matches nothing still prints the questions; no idea is a usage error (feat-068)", () => {
+  const root = shapeFixture();
+  try {
+    const result = run(root, "shape", ["quantum", "teleporter"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^=== Shape: quantum teleporter ===$/m, "unquoted words are one idea");
+    assert.match(result.stdout, /Related features:\r?\n {2}none\r?\nRelated decisions \(DECISIONS\.md\):\r?\n {2}none\r?\nRelated files \(tracked, at most 20\):\r?\n {2}none/);
+    for (const question of SHAPE_QUESTION_LINES) assert.match(result.stdout, question);
+    for (const args of [[], ["  "]]) {
+      const empty = run(root, "shape", args);
+      assert.equal(empty.exit, 1, empty.output);
+      assert.match(empty.stderr, /usage: node scripts\/framework-check\.mjs shape "<idea>"/);
+    }
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: lists at most 20 files, the best matches first, and says how many more matched (feat-068)", () => {
+  const root = shapeFixture();
+  try {
+    for (let index = 1; index <= 24; index += 1) write(root, `notes/n${String(index).padStart(2, "0")}.md`, "about the invoice\n");
+    write(root, "notes/zz-both.md", "invoice export\n");
+    commitAll(root, "notes");
+    const result = run(root, "shape", ["invoice export"]);
+    assert.equal(result.exit, 0, result.output);
+    const files = result.stdout.split("Related files (tracked, at most 20):")[1].split(/\r?\nQuestions/)[0];
+    const listed = files.split(/\r?\n/).filter((line) => line.startsWith("  - "));
+    assert.equal(listed.length, 20, files);
+    assert.match(listed[0], /notes\/zz-both\.md \(invoice, export\)/, "two words matched rank above one");
+    assert.match(files, /… and 7 more/, "27 files match: 25 notes, src/billing.js and src/export/run.js");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: matches a stem of five letters at a word start, snake_case and camelCase included; drops common words; binary files match on their path (feat-068)", () => {
+  const root = shapeFixture();
+  try {
+    write(root, "src/invoice_export.js", "// nothing else\n");
+    write(root, "src/exportInvoice.js", "// nothing else\n");
+    write(root, "src/state.js", "// the state of a session\n");
+    write(root, "src/reexported.js", "// reexported helpers\n");
+    write(root, "assets/invoice-logo.png", "\0PNG export\0");
+    write(root, "assets/blob.bin", "\0export invoice\0");
+    commitAll(root, "more files");
+    const result = run(root, "shape", ["Status of exported invoices that should never change"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Main words: status, exported, invoices, change$/m, "that, should and never are common words");
+    const files = result.stdout.split("Related files (tracked, at most 20):")[1].split(/\r?\nQuestions/)[0];
+    assert.match(files, /- src\/invoice_export\.js \(exported, invoices\)/);
+    assert.match(files, /- src\/exportInvoice\.js \(exported, invoices\)/);
+    assert.match(files, /- assets\/invoice-logo\.png \(invoices\)/, "a binary file matches on its path, not its contents");
+    assert.doesNotMatch(files, /state\.js/, "status keeps five letters: statu does not match state");
+    assert.doesNotMatch(files, /reexported\.js/, "a stem matches only at a word start");
+    assert.doesNotMatch(files, /blob\.bin/, "a binary file's contents are not read");
+    const none = run(root, "shape", ["it is what we do"]);
+    assert.equal(none.exit, 0, none.output);
+    assert.match(none.stdout, /^Main words: none$/m);
+    assert.match(none.stdout, /Related features:\r?\n {2}none/);
+    for (const question of SHAPE_QUESTION_LINES) assert.match(none.stdout, question);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: outside a git repository it still lists features and decisions, and says why no files (feat-068)", () => {
+  const root = featureListFixture([{ id: "feat-001", name: "Invoice export", behavior: "b", verification: "v", dependencies: [], layers: [] }]);
+  try {
+    const result = run(root, "shape", ["invoice"], { GIT_CEILING_DIRECTORIES: path.dirname(root) });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /- feat-001 Invoice export \(invoice\)/);
+    assert.match(result.stdout, /Related decisions \(DECISIONS\.md\):\r?\n {2}none/);
+    assert.match(result.stdout, /none — not a git repository, so no tracked files/);
+  } finally {
+    cleanup(root);
+  }
+});

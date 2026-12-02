@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature clarify activate review evidence-check check-full skill-usage skill pr next backup-list backup-pin backup-unpin backup-restore
+.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature shape clarify activate review evidence-check check-full skill-usage skill pr next backup-list backup-pin backup-unpin backup-restore
 
 # Every target delegates to the Node runner (scripts/framework-check.mjs) and is
 # mirrored 1:1 by an npm script, so `make check` ≡ `npm run check`.
@@ -88,6 +88,11 @@ migrate-feature-state:
 ## Usage: make add-feature ID=<feature-id> NAME=<name>
 add-feature:
 	@node scripts/framework-check.mjs add-feature $(ID) $(NAME)
+
+## Before a feature is declared: the features, decisions and tracked files related to an idea, and the questions to ask (feat-068).
+## Usage: make shape IDEA="<idea>"
+shape:
+	@node scripts/framework-check.mjs shape "$(IDEA)"
 
 ## Print a feature's clarify checklist and ambiguity flags, or record the answers in its state shard.
 ## Usage: make clarify F=<feature-id> [RECORD=<answers.json>]

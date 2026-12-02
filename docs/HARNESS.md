@@ -22,6 +22,7 @@
 | `make lane-suggest` | `npm run lane-suggest` |
 | `make migrate-feature-state` | `npm run migrate-feature-state` |
 | `make add-feature` | `npm run add-feature` |
+| `make shape` | `npm run shape` |
 | `make clarify` | `npm run clarify` |
 | `make activate` | `npm run activate` |
 | `make review` | `npm run review` |

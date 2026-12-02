@@ -1,0 +1,36 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T20:18:13.477Z\",\"commit\":\"6e4267f\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1617,\"log\":\".harness/logs/feat-068/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":222486,\"log\":\".harness/logs/feat-068/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":585989,\"log\":\".harness/logs/feat-068/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-068.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What are an idea's 'main words', and when does a feature, decision or file 'share words' or 'match' them?",
+      "answer": "The idea's words of four or more letters, lowercased, without common words (the clarify step's COMMON_WORDS plus short function words such as that, with, from, this, when, what), each once. A word matches a text when a word of the text starts with its stem: the word without its last two letters, at least five letters kept (invoices matches invoice, status does not match state), the same prefix rule clarifyFlags uses to match behavior words to verification text. A word of the text starts after any character that is not a letter or digit (so invoice_export holds export) and at a camelCase hump (exportInvoice holds invoice), so turn does not match return. A feature matches on its id, name and behavior; a decision is a ### D-NNN: entry of DECISIONS.md (heading and body); a file on its tracked path or its contents.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "How are the related features, decisions and files ordered, and which 20 files are kept when more match?",
+      "answer": "Each list is ordered by how many of the idea's main words the item matches, most first, then in its own order (feature_list.json order, decision number, path). Each line names the words it matched. The files are cut to the first 20 after that ordering, and the output says how many more matched. feature_list.json and DECISIONS.md are left out of the file list, since their features and decisions are already listed; features and decisions are not capped (the behavior caps only the files).",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "What are 'tracked files', and what happens outside a git repository, with an empty idea, or with an idea that matches nothing?",
+      "answer": "Tracked files are those git ls-files lists; a file that cannot be read as text (deleted, binary, unreadable) is matched on its path only. Outside a git repository the file list says it needs git and is empty; features and decisions are still listed. No idea (no argument or only blanks) is a usage error, exit 1. An idea with no main word or that matches nothing prints 'none' for each list and still prints the questions and next steps, exit 0. shape never writes a file: no state shard, no skill-usage log entry, no PROGRESS.md refresh.",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "What exactly do the fixed questions and the next steps say, and what does the human approve?",
+      "answer": "Six questions in the declared order: what problem it solves and for whom; what done looks like from outside (what a user can do or see); what is out of scope; what must not change; how it will be verified (which tests or commands); what it depends on (declared features, other work). After them the output names the next steps: ask the questions the repository does not answer in one message with the option you would pick, write the behavior and verification, get the human's approval of the declaration, add it with npm run add-feature -- <id> <name> --behavior ... --verification ... [--depends ...], record an architectural choice in DECISIONS.md, then npm run clarify -- <id>. The human approves the declaration text (behavior, verification, dependencies) before add-feature runs; the autonomy policy's redeclare stop covers later changes.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Which files does the change touch, and which stay untouched?",
+      "answer": "scripts/framework-check.mjs (shape mode and help), package.json and Makefile (the shape mirror, make shape IDEA=...), skills/shape/SKILL.md (new) and .harness/manifest.json shippedSkills (so harness-upgrade and create-harness ship it), AGENTS.md (a working rule and the skills list, and the mirrors line), skills/feature-cycle/SKILL.md (a pointer to shape for a feature not yet declared), docs/USAGE.md and templates/docs/USAGE.md, docs/ARCHITECTURE.md (runner modes), docs/HARNESS.md (regenerated), README.md, docs/quality-document.md, the runner and upgrade selftests. feature_list.json's declarations and DECISIONS.md stay untouched except where the session's bookkeeping requires; no new decision record is needed since the step adds no architectural choice beyond the skill.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Is every behavior sentence checked by the verification?",
+      "answer": "The npm run shape output (related features, decisions, at most 20 files, fixed questions, no file changed) is covered by the runner tests the verification names; the shipped skill by lint (skill structure) and the harness-upgrade test. The skill's interview wording, AGENTS.md's approval rule, the redeclare note and the USAGE text are read, not tested: lint checks the command references exist and the fresh-context review reads them.",
+      "source": "feature_list.json"
+    }
+  ]
+}

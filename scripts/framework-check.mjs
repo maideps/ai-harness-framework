@@ -1262,6 +1262,97 @@ function activateFeature(featureId, activateArgs = []) {
   refreshProgressDashboard();
 }
 
+// ---- Shape an idea into a declaration (feat-068) --------------------------------------
+// The step before add-feature and clarify: an idea is matched against the declared features,
+// the decision log and the tracked files, so the agent interviews the human from the code,
+// and the fixed questions say what a declaration must settle. Read-only: it writes no file.
+
+const SHAPE_QUESTIONS = [
+  "What problem does it solve, and for whom?",
+  "What does done look like from outside: what can a user do or see afterwards?",
+  "What is out of scope?",
+  "What must not change?",
+  "How will it be verified: which tests or commands?",
+  "What does it depend on: declared features or other work?",
+];
+const SHAPE_FILE_LIMIT = 20;
+const SHORT_COMMON_WORDS = new Set(["that", "with", "from", "this", "when", "what", "into", "have", "they", "them", "then", "than", "each", "make", "only", "more", "some", "also", "will", "does", "want", "need", "your", "like", "just", "been", "were", "could"]);
+
+// The idea's main words: four letters or more, lowercased, common words dropped, each once.
+function ideaWords(idea) {
+  const words = idea.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? [];
+  return [...new Set(words.filter((word) => !COMMON_WORDS.has(word) && !SHORT_COMMON_WORDS.has(word)))];
+}
+
+// The idea words a text contains: a word in the text starts with the idea word's stem
+// (clarifyFlags' prefix rule, five letters kept at least), so invoices matches invoice but
+// turn does not match return, nor status state. A word starts after any character that is
+// not a letter or digit (invoice_export) and at a camelCase hump (exportInvoice).
+function matchedWords(words, text) {
+  const lower = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.filter((word) => new RegExp(`(?<![a-z0-9])${word.slice(0, Math.max(5, word.length - 2))}`).test(lower));
+}
+
+// Items with the words each matches, most words first; stable, so ties keep their order.
+function rankMatches(items, words, textOf) {
+  return items
+    .map((item) => ({ item, words: matchedWords(words, textOf(item)) }))
+    .filter((match) => match.words.length > 0)
+    .sort((left, right) => right.words.length - left.words.length);
+}
+
+// DECISIONS.md's "### D-NNN: title" entries, each with its body.
+function decisionEntries() {
+  if (!existsSync("DECISIONS.md")) return [];
+  return readFileSync("DECISIONS.md", "utf8").split(/^(?=### D-\d+)/m)
+    .filter((chunk) => chunk.startsWith("### D-"))
+    .map((chunk) => ({ heading: chunk.split(/\r?\n/)[0].replace(/^###\s*/, "").trim(), text: chunk }));
+}
+
+function shapeIdea(ideaArgs) {
+  const idea = ideaArgs.join(" ").trim();
+  if (!idea) {
+    fail('usage: node scripts/framework-check.mjs shape "<idea>"');
+  }
+  const words = ideaWords(idea);
+  const { features } = loadFeatures();
+  const featureMatches = rankMatches(features, words, (feature) => `${feature.id} ${feature.name ?? ""} ${feature.behavior ?? feature.user_visible_behavior ?? ""}`);
+  const decisionMatches = rankMatches(decisionEntries(), words, (decision) => decision.text);
+  const tracked = listTrackedFiles();
+  const fileMatches = tracked === null ? [] : rankMatches(
+    tracked.filter((file) => file !== "feature_list.json" && file !== "DECISIONS.md"),
+    words,
+    (file) => {
+      let content = "";
+      try {
+        content = readFileSync(file, "utf8");
+      } catch {
+        // Deleted or unreadable: matched on its path alone.
+      }
+      return `${file} ${content.includes("\0") ? "" : content}`;
+    },
+  );
+  const list = (matches, label) => (matches.length ? matches.map(({ item, words: hits }) => `  - ${label(item)} (${hits.join(", ")})`) : ["  none"]);
+  const shownFiles = fileMatches.slice(0, SHAPE_FILE_LIMIT);
+  const lines = [
+    `=== Shape: ${idea} ===`,
+    `Main words: ${words.join(", ") || "none"}`,
+    "Related features:",
+    ...list(featureMatches, (feature) => `${feature.id} ${feature.name ?? ""}`.trim()),
+    "Related decisions (DECISIONS.md):",
+    ...list(decisionMatches, (decision) => decision.heading),
+    `Related files (tracked, at most ${SHAPE_FILE_LIMIT}):`,
+    ...(tracked === null ? ["  none — not a git repository, so no tracked files"] : list(shownFiles, (file) => file)),
+    ...(fileMatches.length > shownFiles.length ? [`  … and ${fileMatches.length - shownFiles.length} more`] : []),
+    "Questions — answer from the repository (cite the file), ask the human the rest in one message with the option you would pick:",
+    ...SHAPE_QUESTIONS.map((question, index) => `  ${index + 1}. ${question}`),
+    "Then: write the behavior and verification; the human approves the declaration before it is added;",
+    "  npm run add-feature -- <id> <name> --behavior <text> --verification <text> [--depends a,b];",
+    "  record any architectural choice in DECISIONS.md; continue with npm run clarify -- <id> (the shape skill).",
+  ];
+  console.log(lines.join(EOL));
+}
+
 function migrateFeatureState() {
   const data = loadFeatures();
   let migrated = 0;
@@ -4276,6 +4367,7 @@ function printHelp() {
   console.log("  check-arch     Architecture constraint enforcement");
   console.log("  verify-feature F=<id> [SKIP_REVIEW=1]  Run all verification layers for a feature (commit its code first; needs .harness/reviews/<id>.md)");
   console.log("  review F=<id>          Print the brief a reviewer who did not write the change needs, and where the review goes");
+  console.log("  shape IDEA=\"<idea>\"     Before a feature is declared: related features, decisions and files, and the questions to ask");
   console.log("  clarify F=<id> [RECORD=<file>]  Print a feature's clarify checklist and flags, or record the answers");
   console.log("  activate F=<id>        Activate a feature when dependencies allow and its clarifications are recorded");
   console.log("  check [FULL=1]   Run check-full, or only lint when the change touches only documentation (other layers SKIP)");
@@ -4589,6 +4681,10 @@ switch (mode) {
   }
   case "clarify": {
     clarifyFeature(args[0], args.slice(1));
+    break;
+  }
+  case "shape": {
+    shapeIdea(args);
     break;
   }
   case "evidence-check": {
