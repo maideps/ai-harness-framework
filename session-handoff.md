@@ -2,36 +2,37 @@
 
 ## Current Objective
 
-- Goal: From a vague idea to a feature declaration (feat-068).
-- Current status: feat-068 passing with bound evidence on 6e4267f, reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), stacked on feat/feat-067-fresh-session. feat-069..071 remain planned.
-- Branch / commit: `feat/feat-068-idea-to-declaration`
+- Goal: Measured and capped cost of starting a session (feat-069).
+- Current status: feat-069 passing with bound evidence on ec95e0c, reviewed by a fresh subagent (4 findings: 3 fixed, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-070, feat-071 and feat-072 remain planned.
+- Branch / commit: `feat/feat-069-session-start-cost`
 
 ## Completed This Session
 
-- [x] `npm run shape -- "<idea>"`: related features, decisions and tracked files (at most 20), six questions, next steps; writes nothing.
-- [x] Shipped `shape` skill (manifest), AGENTS.md working rule, feature-cycle skill, USAGE (both copies), ARCHITECTURE, README.
+- [x] `npm run context-cost`: AGENTS.md, entry file, session brief, latest note and skills list, each with characters and tokens, and their sum.
+- [x] Optional `startupTokenBudget` in `.harness/manifest.json`, enforced by lint (three largest parts named); this repository's budget is 9000; not shipped to new adopters.
+- [x] D-076 with both measurements; USAGE (both copies), ARCHITECTURE, AGENTS.md mirrors, README.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=shape .harness/selftest/framework-check.selftest.mjs` | PASS | 6 tests |
-| Full verification | `npm run check` | PASS | before the feature commit |
-| Feature gate | `npm run verify-feature -- feat-068` | PASS | Bound evidence on 6e4267f |
+| Feature tests | `node --test --test-name-pattern=feat-069 .harness/selftest/framework-check.selftest.mjs` | PASS | 4 tests |
+| Full verification | `npm run check` | PASS | before the feature commit; coverage 84.30% |
+| Feature gate | `npm run verify-feature -- feat-069` | PASS | Bound evidence on ec95e0c |
 
 ## Files Changed
 
-- `scripts/framework-check.mjs`, `.harness/selftest/`, `skills/shape/`, `.harness/manifest.json`, `.harness/reviews/feat-068.md`
-- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `skills/feature-cycle/`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `README.md`, `docs/quality-document.md`
+- `scripts/framework-check.mjs`, `scripts/create-harness.mjs`, `.harness/selftest/`, `.harness/manifest.json`, `.harness/reviews/feat-069.md`
+- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- None new: shape is a read-only helper plus a skill; no architectural choice beyond those already recorded.
+- D-076: the startup read is estimated in five parts at four characters per token; this repository caps it at 9000 (7438 measured plus 20%, rounded up to 500); adopters set their own.
 
 ## Blockers / Risks
 
-- Features and decisions are not capped (only files are, as declared); a common word can list many.
-- Nothing can check that an agent waits for the human's approval before add-feature; real-agent evals not run (spend).
+- The estimate is a floor: project docs, extra entry-file reads and the agent's system prompt are not counted.
+- feat-073's PR #149 also adds progress/118; whichever merges second merges master and renumbers its note.
 
 ## Next Session Startup
 
@@ -41,4 +42,4 @@
 
 ## Recommended Next Step
 
-- Let the PR merge itself, then start feat-069 in a new session with the prompt `npm run pr` prints.
+- Let the PR merge itself, then start the next feature in a new session with the prompt `npm run pr` prints.
