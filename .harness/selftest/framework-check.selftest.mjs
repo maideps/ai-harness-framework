@@ -5220,9 +5220,9 @@ test("shape: outside a git repository it still lists features and decisions, and
 
 // ---- feat-073: shape ranks by rare words and caps every list ------------------------------
 
-// The lines a section of shape's output lists, its title matched at a line start.
+// The lines a section of shape's output lists after its title, up to the next title.
 function shapeSection(stdout, title) {
-  const body = stdout.split(`${title}`)[1]?.split(/\r?\n(?=\S)/)[0] ?? "";
+  const body = stdout.split(title)[1]?.split(/\r?\n(?=\S)/)[0] ?? "";
   return body.split(/\r?\n/).filter((line) => line.startsWith("  "));
 }
 
@@ -5286,6 +5286,31 @@ test("shape: features and decisions stop at 10, each followed by the count of th
     assert.equal(decisionLines[10], "  … and 3 more");
     const few = run(root, "shape", ["login"]);
     assert.deepEqual(shapeSection(few.stdout, "Related features (at most 10):"), ["  - feat-099 Login page (login)"], "no count line when nothing more matched");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("shape: equal scores from different words tie exactly and keep the list's order (feat-073)", () => {
+  // ledger is in 1 of 5 features, agent in 4, invoice and export in 2 each: feat-001 scores
+  // log 5 + log 5/4 and feat-002 2 × log 5/2, both log 25/4, though summed floats differ.
+  const root = featureListFixture([
+    { id: "feat-001", name: "First", behavior: "The ledger agent.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-002", name: "Second", behavior: "The invoice export.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-003", name: "Third", behavior: "The agent invoice.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-004", name: "Fourth", behavior: "The agent export.", verification: "v", dependencies: [], layers: [] },
+    { id: "feat-005", name: "Fifth", behavior: "The agent.", verification: "v", dependencies: [], layers: [] },
+  ]);
+  try {
+    const result = run(root, "shape", ["ledger agent invoice export"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.deepEqual(shapeSection(result.stdout, "Related features (at most 10):"), [
+      "  - feat-001 First (ledger, agent)",
+      "  - feat-002 Second (invoice, export)",
+      "  - feat-003 Third (agent, invoice)",
+      "  - feat-004 Fourth (agent, export)",
+      "  - feat-005 Fifth (agent)",
+    ]);
   } finally {
     cleanup(root);
   }

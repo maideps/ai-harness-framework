@@ -1297,14 +1297,22 @@ function matchedWords(words, text) {
 // Items with the words each matches, the rarest matches first (feat-073): an item scores the
 // sum of log(N/df) over its words, N the list's item count and df how many items contain the
 // word, so a word every item contains adds nothing and an item with only such words is
-// dropped. Stable, so ties keep the list's order.
+// dropped. Stable, so ties keep the list's order. The sum is the log of N^k over the product
+// of the k words' df, so items are compared as those fractions, exactly, in BigInt: summed
+// floating-point logs can split equal scores in the last digit, log(5) + log(5/4) against
+// 2 × log(5/2), and break a tie.
 function rankMatches(items, words, textOf) {
   const matches = items.map((item) => ({ item, words: matchedWords(words, textOf(item)) }));
-  const itemsWith = new Map(words.map((word) => [word, matches.filter((match) => match.words.includes(word)).length]));
+  const count = BigInt(matches.length);
+  const itemsWith = new Map(words.map((word) => [word, BigInt(matches.filter((match) => match.words.includes(word)).length)]));
   return matches
-    .map((match) => ({ ...match, score: match.words.reduce((sum, word) => sum + Math.log(matches.length / itemsWith.get(word)), 0) }))
-    .filter((match) => match.score > 0)
-    .sort((left, right) => right.score - left.score);
+    .map((match) => ({ ...match, top: count ** BigInt(match.words.length), bottom: match.words.reduce((product, word) => product * itemsWith.get(word), 1n) }))
+    .filter((match) => match.top > match.bottom)
+    .sort((left, right) => {
+      const rightOverLeft = right.top * left.bottom - left.top * right.bottom;
+      return rightOverLeft > 0n ? 1 : rightOverLeft < 0n ? -1 : 0;
+    })
+    .map(({ item, words: hits }) => ({ item, words: hits }));
 }
 
 // DECISIONS.md's "### D-NNN: title" entries, each with its body.
