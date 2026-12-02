@@ -340,6 +340,13 @@ function sessionBrief() {
     const status = gitCapture(["status", "--porcelain"]) ?? "";
     const changed = status.split(/\r?\n/).filter(Boolean).length;
     lines.push(`Branch ${getCurrentBranch() || "(detached)"} at ${gitCapture(["log", "-1", "--format=%h %s"]) ?? "(no commits)"}${changed ? `; ${changed} uncommitted change(s)` : ""}`);
+    // A session started by mistake on finished work notices it (feat-067). Only off the default
+    // branch and with an origin to ask about; a missing or failing gh prints nothing.
+    const branch = getCurrentBranch();
+    if (branch && branch !== defaultBranchName() && gitCapture(["remote", "get-url", "origin"]) !== null) {
+      const { url } = openPullRequestFor(branch, { timeoutMs: 5000 });
+      if (url) lines.push(`Pull request already open for ${branch}: ${url} — its work is proposed; to start a new feature, use npm run next instead of continuing here`);
+    }
   }
 
   if (existsSync("feature_list.json")) {
@@ -360,7 +367,7 @@ function sessionBrief() {
       if (feature.clarifications === "skipped") lines.push("  clarifications: skipped — activated with --skip-clarify; its questions were never answered");
     }
 
-    const ready = (feature) => (feature.dependencies ?? []).every((id) => byId.has(id) && stateOf(byId.get(id)) === "passing" && !hasStaleEvidence(byId.get(id)));
+    const ready = (feature) => featureStartable(feature, byId);
     const planned = features.filter((feature) => stateOf(feature) === "planned");
     const startable = planned.filter(ready);
     const waiting = planned.filter((feature) => !ready(feature));
@@ -2119,7 +2126,8 @@ function preCommit() {
 const AUTONOMY_PATH = ".harness/autonomy.json";
 const AUTONOMY_STOPS = ["spend", "redeclare", "gate-fails-twice", "ci-fails-twice", "destructive"];
 const AUTONOMY_REQUIRED_STOPS = ["spend", "destructive"];
-const AUTONOMY_DEFAULT = { merge: "ask", continue: "ask", stopFor: AUTONOMY_STOPS };
+// freshSessionPerFeature (feat-067): each feature starts in a new conversation; absent means true.
+const AUTONOMY_DEFAULT = { merge: "ask", continue: "ask", stopFor: AUTONOMY_STOPS, freshSessionPerFeature: true };
 
 // The validated policy; the safe default when the file is absent.
 function loadAutonomy() {
@@ -2132,27 +2140,28 @@ function loadAutonomy() {
   }
   // Valid JSON that is not an object (null, an array) crashed on policy.merge below (#120).
   if (!policy || typeof policy !== "object" || Array.isArray(policy)) fail(`${AUTONOMY_PATH} must be a JSON object`);
-  const unknown = Object.keys(policy).filter((key) => !["$comment", "merge", "continue", "stopFor"].includes(key));
+  const unknown = Object.keys(policy).filter((key) => !["$comment", "merge", "continue", "stopFor", "freshSessionPerFeature"].includes(key));
   if (unknown.length > 0) fail(`${AUTONOMY_PATH} has unknown key(s): ${unknown.join(", ")}`);
   if (!["ask", "auto"].includes(policy.merge)) fail(`${AUTONOMY_PATH} merge must be "ask" or "auto"`);
   if (!["ask", "next-feature"].includes(policy.continue)) fail(`${AUTONOMY_PATH} continue must be "ask" or "next-feature"`);
+  if (policy.freshSessionPerFeature !== undefined && typeof policy.freshSessionPerFeature !== "boolean") fail(`${AUTONOMY_PATH} freshSessionPerFeature must be true or false`);
   if (!Array.isArray(policy.stopFor)) fail(`${AUTONOMY_PATH} stopFor must be an array`);
   const unknownStops = policy.stopFor.filter((stop) => !AUTONOMY_STOPS.includes(stop));
   if (unknownStops.length > 0) fail(`${AUTONOMY_PATH} stopFor has unknown case(s): ${unknownStops.join(", ")} (known: ${AUTONOMY_STOPS.join(", ")})`);
   const missing = AUTONOMY_REQUIRED_STOPS.filter((stop) => !policy.stopFor.includes(stop));
   if (missing.length > 0) fail(`${AUTONOMY_PATH} stopFor must keep ${missing.join(" and ")}: an agent always stops before spending money or destroying data`);
-  return { merge: policy.merge, continue: policy.continue, stopFor: policy.stopFor, source: AUTONOMY_PATH };
+  return { merge: policy.merge, continue: policy.continue, stopFor: policy.stopFor, freshSessionPerFeature: policy.freshSessionPerFeature ?? true, source: AUTONOMY_PATH };
 }
 
 function ensureAutonomyPolicy() {
   if (!existsSync(AUTONOMY_PATH)) return;
   const policy = loadAutonomy();
-  pass(`${AUTONOMY_PATH} is valid (merge ${policy.merge}, continue ${policy.continue})`);
+  pass(`${AUTONOMY_PATH} is valid (merge ${policy.merge}, continue ${policy.continue}); freshSessionPerFeature ${policy.freshSessionPerFeature}`);
 }
 
 function autonomyLine() {
   const policy = loadAutonomy();
-  return `Autonomy (${policy.source === "default" ? "default policy" : policy.source}): merge ${policy.merge}, continue ${policy.continue}; always stop for ${policy.stopFor.join(", ")}`;
+  return `Autonomy (${policy.source === "default" ? "default policy" : policy.source}): merge ${policy.merge}, continue ${policy.continue}; always stop for ${policy.stopFor.join(", ")}; freshSessionPerFeature ${policy.freshSessionPerFeature}`;
 }
 
 function defaultBranchName() {
@@ -2176,11 +2185,27 @@ function pullRequestText() {
   return { title: gitCapture(["log", "-1", "--format=%s"]) ?? "Changes", body: gitCapture(["log", "-1", "--format=%b"]) ?? "" };
 }
 
-function runGh(args) {
+// timeoutMs bounds a call that must not hold up its caller (the session brief, feat-067); a
+// timed-out call reads as a failed one.
+function runGh(args, { timeoutMs } = {}) {
   const bin = process.env.GH_BIN || "gh";
   const [command, prefix] = /\.(mjs|js)$/.test(bin) ? [process.execPath, [bin]] : [bin, []];
-  const result = spawnSync(command, [...prefix, ...args], { encoding: "utf8" });
+  const result = spawnSync(command, [...prefix, ...args], { encoding: "utf8", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
   return { missing: result.error?.code === "ENOENT", exit: result.error ? 1 : (result.status ?? 1), stdout: (result.stdout ?? "").trim(), stderr: (result.stderr ?? "").trim() };
+}
+
+// The open pull request whose head is `branch`, through gh. Looked up by head branch: `gh pr view
+// <branch>` reads a numeric branch name ("123") as a pull request number, and merge then enabled
+// auto-merge on that unrelated pull request (#121). A failing call or odd output is no URL.
+function openPullRequestFor(branch, options) {
+  const existing = runGh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], options);
+  if (existing.missing || existing.exit !== 0) return { missing: existing.missing, url: null };
+  try {
+    const open = JSON.parse(existing.stdout);
+    return { missing: false, url: Array.isArray(open) && typeof open[0]?.url === "string" ? open[0].url : null };
+  } catch {
+    return { missing: false, url: null };
+  }
 }
 
 function openPullRequest() {
@@ -2194,22 +2219,13 @@ function openPullRequest() {
   if (push.error || push.status !== 0) fail(`pr: git push failed, so no pull request was opened: ${(push.stderr ?? push.error?.message ?? "").trim()}`);
   pass(`Pushed ${branch} to origin`);
 
-  // Looked up by head branch: `gh pr view <branch>` reads a numeric branch name ("123") as a
-  // pull request number, and merge then enabled auto-merge on that unrelated pull request (#121).
-  const existing = runGh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"]);
+  const existing = openPullRequestFor(branch);
   if (existing.missing) {
     console.log(`NOTE: gh not found (set GH_BIN, or install the GitHub CLI): ${branch} is pushed; open its pull request against ${base} yourself`);
+    printContinue(policy);
     return;
   }
-  let url = null;
-  if (existing.exit === 0) {
-    try {
-      const open = JSON.parse(existing.stdout);
-      url = Array.isArray(open) && typeof open[0]?.url === "string" ? open[0].url : null;
-    } catch {
-      url = null;
-    }
-  }
+  let url = existing.url;
   if (url) {
     pass(`Pull request already open: ${url}`);
   } else {
@@ -2234,10 +2250,92 @@ function openPullRequest() {
       console.log(`NOTE: GitHub refused auto-merge (${auto.stderr || auto.stdout}); the pull request stays open. Auto-merge needs required checks on ${base} (branch protection) and auto-merge allowed in the repository settings.`);
     }
   }
+  printContinue(policy);
+}
+
+// What comes after the pull request: the continue policy, then the next session's prompt
+// (feat-067). Printed on every path that pushed the branch, gh or not.
+function printContinue(policy) {
   // continue is independent of merge: the merge "ask" path returned before saying it (#122).
   console.log(policy.continue === "next-feature"
     ? "Autonomy: continue is next-feature — start the next unblocked planned feature on a branch stacked on this one"
     : `Autonomy: continue is "ask" (${policy.source}) — stop here and report; a person decides what comes next`);
+  if (!existsSync("feature_list.json")) return;
+  const status = nextFeatureStatus();
+  if (!status.next || status.active) {
+    console.log(nextStatusMessage(status));
+  } else if (policy.continue !== "next-feature") {
+    console.log("For a person: the prompt that starts the next feature's session:");
+    printNextPrompt(status.next);
+  } else if (policy.freshSessionPerFeature) {
+    console.log("Autonomy: freshSessionPerFeature — end this conversation and start the next feature in a new session (a new session or a new chat) with this prompt:");
+    printNextPrompt(status.next);
+  } else {
+    console.log("Autonomy: freshSessionPerFeature is false — start the next feature in this conversation:");
+    printNextPrompt(status.next);
+  }
+}
+
+// ---- One session per feature (feat-067) ---------------------------------------------
+// A long conversation degrades an agent's attention, so each feature starts from a fresh
+// context: npm run next names the next unblocked planned feature and prints the prompt that
+// starts its session; npm run pr ends with the same prompt.
+
+// Startable: planned, and every dependency passing without stale evidence (the brief's
+// "Can start next" uses the same test).
+function featureStartable(feature, byId) {
+  return (feature.dependencies ?? []).every((id) => byId.has(id) && (getFeatureState(byId.get(id)) ?? "planned") === "passing" && !hasStaleEvidence(byId.get(id)));
+}
+
+function nextFeatureStatus() {
+  const { features } = loadFeaturesWithState();
+  const byId = new Map(features.map((feature) => [feature.id, feature]));
+  const stateOf = (feature) => getFeatureState(feature) ?? "planned";
+  const planned = features.filter((feature) => stateOf(feature) === "planned");
+  return {
+    active: features.find((feature) => stateOf(feature) === "active"),
+    next: planned.find((feature) => featureStartable(feature, byId)),
+    // Each waiting feature with the dependencies it still needs; a passing one with stale
+    // evidence says so, since it reads as passing everywhere else.
+    waiting: planned.filter((feature) => !featureStartable(feature, byId)).map((feature) => ({
+      feature,
+      needs: (feature.dependencies ?? []).filter((id) => !featureStartable({ dependencies: [id] }, byId))
+        .map((id) => (byId.has(id) && hasStaleEvidence(byId.get(id)) ? `${id} (passing, stale evidence: re-run verify-feature)` : id)),
+    })),
+  };
+}
+
+// What npm run next says when it has no prompt to print.
+function nextStatusMessage({ active, waiting }) {
+  if (active) return `${active.id} — ${active.name} is active: finish it before starting another feature (WIP=1)`;
+  if (waiting.length) return `No planned feature can start: ${waiting.map(({ feature, needs }) => `${feature.id} (needs ${needs.join(", ")})`).join("; ")}`;
+  return "No planned feature left: the plan is done";
+}
+
+function nextSessionPrompt(feature) {
+  const branch = isGitRepo() ? getCurrentBranch() : "";
+  return [
+    `Work on ${feature.id} — ${feature.name} in this repository, and only on that feature.`,
+    "Read AGENTS.md, run ./init.sh and read the session brief it prints.",
+    ...(branch ? [`Create ${feature.id}'s branch from ${branch}.`] : []),
+    `Then follow the feature cycle for ${feature.id}: clarify, activate, implement, review, verify-feature, npm run pr.`,
+  ].join(" ");
+}
+
+function printNextPrompt(feature) {
+  console.log("--- prompt for the next session ---");
+  console.log(nextSessionPrompt(feature));
+  console.log("--- end of prompt ---");
+}
+
+function printNext() {
+  const status = nextFeatureStatus();
+  if (!status.next || status.active) {
+    console.log(nextStatusMessage(status));
+    return;
+  }
+  console.log(`Next: ${status.next.id} — ${status.next.name}`);
+  printNextPrompt(status.next);
 }
 
 // ---- Opt-in push and commit-message hooks (feat-058, D-068) ------------------------
@@ -4195,6 +4293,7 @@ function printHelp() {
   console.log("  session-end    Record session end");
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
   console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
+  console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
@@ -4317,6 +4416,10 @@ switch (mode) {
   }
   case "pr": {
     openPullRequest();
+    break;
+  }
+  case "next": {
+    printNext();
     break;
   }
   case "lint:autonomy": {

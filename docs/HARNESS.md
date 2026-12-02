@@ -41,6 +41,7 @@
 | `make backup-restore` | `npm run backup-restore` |
 | `make report` | `npm run report` |
 | `make pr` | `npm run pr` |
+| `make next` | `npm run next` |
 | `make skill` | `npm run skill` |
 | `make skill-usage` | `npm run skill-usage` |
 | `make sweep` | `npm run sweep` |

@@ -1,0 +1,46 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-02T19:20:57.627Z\",\"commit\":\"bccdbfc\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1113,\"log\":\".harness/logs/feat-067/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":204872,\"log\":\".harness/logs/feat-067/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":498938,\"log\":\".harness/logs/feat-067/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-067.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What is 'the next unblocked planned feature'?",
+      "answer": "The first feature, in feature_list.json order, whose state is planned and whose dependencies are all passing without stale evidence: the same test the session brief uses for 'Can start next' (ready() in sessionBrief). npm run next and npm run pr share one function for it, so they always name the same feature.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What exactly is in the prompt that starts the next feature's session?",
+      "answer": "One paragraph that names the feature by id and name and says: work only on that feature in this repository; read AGENTS.md; run ./init.sh and read the session brief it prints; start its branch from the current branch (stacked on it when that is not the default branch, as AGENTS.md's Autonomy section says for continue next-feature); follow the feature cycle from clarify to npm run pr. npm run next prints it between marker lines so it can be copied whole.",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "What does freshSessionPerFeature default to when .harness/autonomy.json is missing or does not have the key?",
+      "answer": "true in both cases: the behavior makes it true in the shipped default, and an older policy file without the key gets the same default. It is optional; lint accepts true or false and rejects any other value (string, number, null). The brief's Autonomy line names it.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "What does npm run next do when a feature is active, when planned features remain but none is unblocked, and when nothing is planned?",
+      "answer": "Active feature: it names it and says to finish it first (WIP=1), prints no prompt, exits 0. Planned features all waiting on dependencies: it lists them with what they need, says none can start, prints no prompt, exits 0. Nothing planned: it says the plan is done, exits 0. A feature with unmet dependencies is never offered.",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "What does npm run pr print about the next session, and when?",
+      "answer": "After its existing continue line, when a next feature exists, it prints the same prompt as npm run next. With continue next-feature and freshSessionPerFeature true it tells the agent to end this conversation and start a new session with the prompt; with freshSessionPerFeature false, to start it in this conversation. With continue ask it prints the prompt for a person to use. With no next feature it says the plan is done. It is printed whatever merge is.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How does the brief find an open pull request for the current branch, and what if gh is missing or fails?",
+      "answer": "Only on a branch that is not the default branch and in a repository with an origin remote: it runs gh (GH_BIN honored) pr list --head <branch> --state open --json number,url, the same lookup npm run pr uses. When one is open it prints a line with its URL saying the branch's work is already proposed, so a new session should start the next feature from npm run next instead of continuing here. A missing gh, a failing call or unparseable output print nothing: the brief never fails on a missing piece.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files does the change touch, and which stay untouched?",
+      "answer": "scripts/framework-check.mjs (next command, autonomy key, pr prompt, brief line, help), package.json and Makefile (the next mirror), .harness/autonomy.json and templates/autonomy.json (the key, true), AGENTS.md (Autonomy section; it is shipped to adopters through the manifest), docs/USAGE.md and templates/docs/USAGE.md, DECISIONS.md (a line in D-074), docs/HARNESS.md (regenerated), README.md, docs/quality-document.md, the runner selftests. feature_list.json's declarations stay untouched.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Is every behavior sentence checked by the verification?",
+      "answer": "The first sentence is the rationale, not behavior. The AGENTS.md and documentation sentences are text: lint checks the command references exist and the fresh-context review reads them; no test asserts their wording. The rest is covered by the named runner tests.",
+      "source": "feature_list.json"
+    }
+  ]
+}

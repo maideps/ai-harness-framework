@@ -69,6 +69,7 @@
     "skill-usage": "node scripts/harness-report.mjs skill-usage",
     "skill": "node scripts/framework-check.mjs skill",
     "pr": "node scripts/framework-check.mjs pr",
+    "next": "node scripts/framework-check.mjs next",
     "sweep": "node scripts/harness-sweep.mjs",
     "setup": "node scripts/framework-check.mjs setup",
     "help": "node scripts/framework-check.mjs help",

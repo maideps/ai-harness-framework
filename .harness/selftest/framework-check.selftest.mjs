@@ -4882,3 +4882,180 @@ test("session-trace: files_modified includes staged-only changes (#124)", () => 
     cleanup(root);
   }
 });
+
+// ---- feat-067: one session per feature ---------------------------------------------------
+
+const PLAN = (states) => Object.entries(states).map(([id, [state, dependencies = []]]) => ({ id, name: `Name ${id}`, behavior: "b", verification: "v", dependencies, layers: [], state }));
+
+test("next: prints the next unblocked planned feature and the prompt that starts its session; never one with unmet dependencies (feat-067)", () => {
+  const root = progressFixture([], PLAN({ "feat-001": ["passing"], "feat-002": ["planned", ["feat-003"]], "feat-003": ["planned", ["feat-001"]] }));
+  try {
+    git(root, "init", "-q", "-b", "master");
+    git(root, "config", "user.email", "test@example.com");
+    git(root, "config", "user.name", "Test");
+    commitAll(root, "base");
+    const result = run(root, "next");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Next: feat-003 — Name feat-003$/m, "feat-002 waits on feat-003, which is not passing");
+    const prompt = /--- prompt for the next session ---\r?\n(.+)\r?\n--- end of prompt ---/.exec(result.stdout)?.[1] ?? "";
+    assert.match(prompt, /Work on feat-003 — Name feat-003 .*only on that feature/);
+    assert.match(prompt, /Read AGENTS\.md, run \.\/init\.sh and read the session brief/);
+    assert.match(prompt, /branch from master/);
+    assert.doesNotMatch(result.stdout, /feat-002 —/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("next: says the plan is done, lists what waiting features need, and refuses while a feature is active (feat-067)", () => {
+  const cases = [
+    [{ "feat-001": ["passing"] }, /^No planned feature left: the plan is done$/m],
+    [{ "feat-001": ["blocked"], "feat-002": ["planned", ["feat-001"]] }, /^No planned feature can start: feat-002 \(needs feat-001\)$/m],
+    [{ "feat-001": ["active"], "feat-002": ["planned"] }, /^feat-001 — Name feat-001 is active: finish it before starting another feature \(WIP=1\)$/m],
+  ];
+  for (const [states, message] of cases) {
+    const root = progressFixture([], PLAN(states));
+    try {
+      const result = run(root, "next");
+      assert.equal(result.exit, 0, result.output);
+      assert.match(result.stdout, message);
+      assert.doesNotMatch(result.stdout, /prompt for the next session/);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
+test("pr: with continue next-feature it ends with the next session's prompt; freshSessionPerFeature decides where it starts (feat-067)", () => {
+  for (const [fresh, intro] of [[undefined, /end this conversation and start the next feature in a new session/], [false, /freshSessionPerFeature is false — start the next feature in this conversation/]]) {
+    const repo = prFixture();
+    try {
+      write(repo.root, "feature_list.json", `${JSON.stringify({ features: PLAN({ "feat-001": ["passing"], "feat-002": ["planned", ["feat-001"]] }).map(({ state, ...feature }) => feature) })}\n`);
+      write(repo.root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "" })}\n`);
+      const policy = JSON.parse(readFileSync(path.join(repo.root, ".harness/autonomy.json"), "utf8"));
+      write(repo.root, ".harness/autonomy.json", JSON.stringify(fresh === undefined ? policy : { ...policy, freshSessionPerFeature: fresh }));
+      commitAll(repo.root, "plan");
+      const result = run(repo.root, "pr", [], repo.env);
+      assert.equal(result.exit, 0, result.output);
+      assert.match(result.stdout, intro);
+      assert.match(result.stdout, /--- prompt for the next session ---\r?\nWork on feat-002 — Name feat-002 .*Create feat-002's branch from feat\/x\./);
+    } finally {
+      repo.done();
+    }
+  }
+  const repo = prFixture({ next: "ask" });
+  try {
+    write(repo.root, "feature_list.json", `${JSON.stringify({ features: PLAN({ "feat-001": ["planned"] }).map(({ state, ...feature }) => feature) })}\n`);
+    commitAll(repo.root, "plan");
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /For a person: the prompt that starts the next feature's session:\r?\n--- prompt for the next session ---\r?\nWork on feat-001/);
+  } finally {
+    repo.done();
+  }
+});
+
+test("lint:autonomy: freshSessionPerFeature is a boolean, true when absent; the shipped default sets it true (feat-067)", () => {
+  const root = progressFixture([], []);
+  try {
+    const shipped = JSON.parse(readFileSync(path.resolve(path.dirname(RUNNER), "..", "templates", "autonomy.json"), "utf8"));
+    assert.equal(shipped.freshSessionPerFeature, true);
+    assert.match(run(root, "brief").stdout, /freshSessionPerFeature true/, "the default policy");
+    const base = { merge: "ask", continue: "ask", stopFor: ["spend", "destructive"] };
+    for (const [value, shown] of [[undefined, "true"], [true, "true"], [false, "false"]]) {
+      write(root, ".harness/autonomy.json", JSON.stringify(value === undefined ? base : { ...base, freshSessionPerFeature: value }));
+      const result = run(root, "lint:autonomy");
+      assert.equal(result.exit, 0, result.output);
+      assert.match(result.output, new RegExp(`freshSessionPerFeature ${shown}`));
+    }
+    for (const value of ["yes", 1, null]) {
+      write(root, ".harness/autonomy.json", JSON.stringify({ ...base, freshSessionPerFeature: value }));
+      const result = run(root, "lint:autonomy");
+      assert.equal(result.exit, 1, JSON.stringify(value));
+      assert.match(result.output, /freshSessionPerFeature must be true or false/);
+    }
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("brief: reports an open pull request for the current branch, and nothing on the default branch or without gh (feat-067)", () => {
+  const repo = prFixture();
+  try {
+    let result = run(repo.root, "brief", [], repo.env);
+    assert.doesNotMatch(result.stdout, /Pull request already open/, "no pull request yet");
+    assert.equal(run(repo.root, "pr", [], repo.env).exit, 0);
+    result = run(repo.root, "brief", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Pull request already open for feat\/x: https:\/\/example\.test\/pull\/7 — .*npm run next/m);
+    result = run(repo.root, "brief", [], { ...repo.env, GH_BIN: "no-such-gh-binary-for-tests" });
+    assert.equal(result.exit, 0, result.output);
+    assert.doesNotMatch(result.stdout, /Pull request already open/);
+    git(repo.root, "checkout", "-q", "master");
+    const calls = repo.calls().length;
+    result = run(repo.root, "brief", [], repo.env);
+    assert.doesNotMatch(result.stdout, /Pull request already open/);
+    assert.equal(repo.calls().length, calls, "the default branch never asks gh");
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: without gh it still prints the continue policy and the next session's prompt (feat-067)", () => {
+  const repo = prFixture();
+  try {
+    write(repo.root, "feature_list.json", `${JSON.stringify({ features: PLAN({ "feat-001": ["planned"] }).map(({ state, ...feature }) => feature) })}\n`);
+    commitAll(repo.root, "plan");
+    const result = run(repo.root, "pr", [], { ...repo.env, GH_BIN: "no-such-gh-binary-for-tests" });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /gh not found[^\n]*\n[^\n]*continue is next-feature[^\n]*\n[^\n]*end this conversation[^\n]*\n--- prompt for the next session ---\r?\nWork on feat-001/);
+  } finally {
+    repo.done();
+  }
+});
+
+test("next: a dependency passing with stale evidence is named as such, and only unmet dependencies are listed (feat-067)", () => {
+  const root = progressFixture([], PLAN({ "feat-001": ["passing"], "feat-002": ["passing"], "feat-003": ["planned", ["feat-001", "feat-002"]] }));
+  try {
+    markPassing(root, "feat-001", "abc1234");
+    const result = run(root, "next");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^No planned feature can start: feat-003 \(needs feat-001 \(passing, stale evidence: re-run verify-feature\)\)$/m);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("brief: no origin, detached HEAD, a failing, garbled or hung gh print no pull-request line (feat-067)", () => {
+  const repo = prFixture();
+  try {
+    const stub = (body) => { write(repo.root, "gh-odd.mjs", body); return { ...repo.env, GH_BIN: path.join(repo.root, "gh-odd.mjs") }; };
+    for (const [label, body, maxMs] of [
+      ["failing", "process.stderr.write('HTTP 502'); process.exit(1);\n", 30000],
+      ["garbled", "process.stdout.write('not json'); process.exit(0);\n", 30000],
+      ["hung", "setTimeout(() => {}, 60000);\n", 20000],
+    ]) {
+      const started = Date.now();
+      const result = run(repo.root, "brief", [], stub(body));
+      assert.equal(result.exit, 0, `${label}: ${result.output}`);
+      assert.match(result.stdout, /^Autonomy /m, `${label}: the brief went on`);
+      assert.doesNotMatch(result.stdout, /Pull request already open/, label);
+      assert.ok(Date.now() - started < maxMs, `${label}: took ${Date.now() - started}ms`);
+    }
+    assert.equal(run(repo.root, "pr", [], repo.env).exit, 0, "a pull request is open from here on");
+    git(repo.root, "remote", "remove", "origin");
+    let calls = repo.calls().length;
+    assert.doesNotMatch(run(repo.root, "brief", [], repo.env).stdout, /Pull request already open/, "no origin");
+    assert.equal(repo.calls().length, calls, "no origin never asks gh");
+    git(repo.root, "checkout", "-q", "--detach");
+    calls = repo.calls().length;
+    assert.doesNotMatch(run(repo.root, "brief", [], repo.env).stdout, /Pull request already open/, "detached HEAD");
+    assert.equal(repo.calls().length, calls, "detached HEAD never asks gh");
+    write(repo.root, "feature_list.json", `${JSON.stringify({ features: PLAN({ "feat-001": ["planned"] }).map(({ state, ...feature }) => feature) })}\n`);
+    const next = run(repo.root, "next");
+    assert.match(next.stdout, /Work on feat-001 — Name feat-001 .*only on that feature\. Read AGENTS\.md/);
+    assert.doesNotMatch(next.stdout, /branch from/, "no branch to name on a detached HEAD");
+  } finally {
+    repo.done();
+  }
+});
