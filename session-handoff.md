@@ -32,7 +32,7 @@
 ## Blockers / Risks
 
 - The estimate is a floor: project docs, extra entry-file reads and the agent's system prompt are not counted.
-- feat-073's PR #149 also adds progress/118; whichever merges second merges master and renumbers its note.
+- feat-073 (PR #149) merged first; this branch merged master and its note is progress/119.
 
 ## Next Session Startup
 
