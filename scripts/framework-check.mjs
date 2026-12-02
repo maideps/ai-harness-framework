@@ -344,7 +344,7 @@ function sessionBrief() {
     // branch and with an origin to ask about; a missing or failing gh prints nothing.
     const branch = getCurrentBranch();
     if (branch && branch !== defaultBranchName() && gitCapture(["remote", "get-url", "origin"]) !== null) {
-      const { url } = openPullRequestFor(branch);
+      const { url } = openPullRequestFor(branch, { timeoutMs: 5000 });
       if (url) lines.push(`Pull request already open for ${branch}: ${url} — its work is proposed; to start a new feature, use npm run next instead of continuing here`);
     }
   }
@@ -2185,18 +2185,20 @@ function pullRequestText() {
   return { title: gitCapture(["log", "-1", "--format=%s"]) ?? "Changes", body: gitCapture(["log", "-1", "--format=%b"]) ?? "" };
 }
 
-function runGh(args) {
+// timeoutMs bounds a call that must not hold up its caller (the session brief, feat-067); a
+// timed-out call reads as a failed one.
+function runGh(args, { timeoutMs } = {}) {
   const bin = process.env.GH_BIN || "gh";
   const [command, prefix] = /\.(mjs|js)$/.test(bin) ? [process.execPath, [bin]] : [bin, []];
-  const result = spawnSync(command, [...prefix, ...args], { encoding: "utf8" });
+  const result = spawnSync(command, [...prefix, ...args], { encoding: "utf8", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
   return { missing: result.error?.code === "ENOENT", exit: result.error ? 1 : (result.status ?? 1), stdout: (result.stdout ?? "").trim(), stderr: (result.stderr ?? "").trim() };
 }
 
 // The open pull request whose head is `branch`, through gh. Looked up by head branch: `gh pr view
 // <branch>` reads a numeric branch name ("123") as a pull request number, and merge then enabled
 // auto-merge on that unrelated pull request (#121). A failing call or odd output is no URL.
-function openPullRequestFor(branch) {
-  const existing = runGh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"]);
+function openPullRequestFor(branch, options) {
+  const existing = runGh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], options);
   if (existing.missing || existing.exit !== 0) return { missing: existing.missing, url: null };
   try {
     const open = JSON.parse(existing.stdout);
@@ -2220,6 +2222,7 @@ function openPullRequest() {
   const existing = openPullRequestFor(branch);
   if (existing.missing) {
     console.log(`NOTE: gh not found (set GH_BIN, or install the GitHub CLI): ${branch} is pushed; open its pull request against ${base} yourself`);
+    printContinue(policy);
     return;
   }
   let url = existing.url;
@@ -2247,6 +2250,12 @@ function openPullRequest() {
       console.log(`NOTE: GitHub refused auto-merge (${auto.stderr || auto.stdout}); the pull request stays open. Auto-merge needs required checks on ${base} (branch protection) and auto-merge allowed in the repository settings.`);
     }
   }
+  printContinue(policy);
+}
+
+// What comes after the pull request: the continue policy, then the next session's prompt
+// (feat-067). Printed on every path that pushed the branch, gh or not.
+function printContinue(policy) {
   // continue is independent of merge: the merge "ask" path returned before saying it (#122).
   console.log(policy.continue === "next-feature"
     ? "Autonomy: continue is next-feature — start the next unblocked planned feature on a branch stacked on this one"
@@ -2286,14 +2295,20 @@ function nextFeatureStatus() {
   return {
     active: features.find((feature) => stateOf(feature) === "active"),
     next: planned.find((feature) => featureStartable(feature, byId)),
-    waiting: planned.filter((feature) => !featureStartable(feature, byId)),
+    // Each waiting feature with the dependencies it still needs; a passing one with stale
+    // evidence says so, since it reads as passing everywhere else.
+    waiting: planned.filter((feature) => !featureStartable(feature, byId)).map((feature) => ({
+      feature,
+      needs: (feature.dependencies ?? []).filter((id) => !featureStartable({ dependencies: [id] }, byId))
+        .map((id) => (byId.has(id) && hasStaleEvidence(byId.get(id)) ? `${id} (passing, stale evidence: re-run verify-feature)` : id)),
+    })),
   };
 }
 
 // What npm run next says when it has no prompt to print.
 function nextStatusMessage({ active, waiting }) {
   if (active) return `${active.id} — ${active.name} is active: finish it before starting another feature (WIP=1)`;
-  if (waiting.length) return `No planned feature can start: ${waiting.map((feature) => `${feature.id} (needs ${(feature.dependencies ?? []).join(", ")})`).join("; ")}`;
+  if (waiting.length) return `No planned feature can start: ${waiting.map(({ feature, needs }) => `${feature.id} (needs ${needs.join(", ")})`).join("; ")}`;
   return "No planned feature left: the plan is done";
 }
 
