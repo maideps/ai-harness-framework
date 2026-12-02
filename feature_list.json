@@ -1870,6 +1870,32 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-072",
+      "name": "Run the plan unattended, one fresh session per feature",
+      "behavior": "With freshSessionPerFeature, an agent that cannot start a session itself stops after npm run pr, and a person must paste the next prompt. npm run run-plan -- --max <n> [--budget-usd <x>] starts the sessions itself: it takes the prompt npm run next prints and runs Claude Code headless in this checkout with it (no prompts: a fixed allow-list of harness commands, everything else denied; --max-budget-usd when given; CLAUDE_BIN overrides the binary), writes the session's output to .harness/logs/run-plan/<id>-<stamp>.log, then asks npm run next again. It stops, saying why, when n sessions have run; when npm run next prints no prompt (the plan is done, a feature is still active, or every feature is waiting on dependencies); when a session exits non-zero; or when the same feature is offered twice in a row. --max is required, because every session spends tokens: starting run-plan is the person's approval of that spend, and AGENTS.md says an agent never starts it. It prints one line per session (feature, exit code, duration, log) and a summary. docs/USAGE.md and its template describe it, including the permissions it grants and the cost; D-074 gains a line.",
+      "verification": "Runner tests with a stub agent binary (CLAUDE_BIN) that marks the offered feature passing and commits: run-plan runs sessions in order with npm run next's prompt and stops when the plan is done; stops at --max; stops when the stub exits non-zero; stops when the same feature is offered again; refuses without --max and while a feature is active; writes one log per session. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [
+        "feat-067"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
