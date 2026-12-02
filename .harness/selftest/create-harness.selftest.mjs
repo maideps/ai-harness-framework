@@ -76,6 +76,8 @@ test("adopt: a brand-new target starts with tests/ product-owned and the framewo
     // feat-029: frameworkRepository marks the framework's own repository only.
     const expected = { ...frameworkManifest };
     delete expected.frameworkRepository;
+    // feat-069: the startup token budget was measured on the framework's files, not the adopter's.
+    delete expected.startupTokenBudget;
     assert.deepEqual({ ...manifest, productRoots: frameworkManifest.productRoots }, expected);
   } finally {
     cleanup(root);
@@ -91,6 +93,8 @@ test("adopt: a brand-new target's manifest does not mark it as the framework rep
     adopt(root, { skipExisting: true });
     const manifest = JSON.parse(readFileSync(path.join(root, ".harness", "manifest.json"), "utf8"));
     assert.ok(!("frameworkRepository" in manifest), JSON.stringify(manifest.frameworkRepository));
+    // feat-069: nor does it inherit the framework's startupTokenBudget; an adopter sets its own.
+    assert.ok(!("startupTokenBudget" in manifest), JSON.stringify(manifest.startupTokenBudget));
   } finally {
     cleanup(root);
   }

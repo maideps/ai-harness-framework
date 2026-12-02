@@ -1209,3 +1209,22 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: every passing feature has a review written outside the author's context, and its findings are settled in the open with commits or reasons.
 - Negative: each feature costs a second context's tokens or a person's time, and a reviewer that rubber-stamps `none` still passes; the gate makes the review happen, not makes it good.
+
+### D-076: The tokens a session reads to start are measured, and capped in this repository
+
+**Date:** 2026-12-02
+**Status:** accepted
+**Context:** Every session starts by reading the same files (AGENTS.md, the entry file that points to it, the session brief, the latest session note, the skills list), and since feat-067 every feature starts a fresh session, so that cost is paid once per feature. Nothing measured it: AGENTS.md has grown with each feature's rule, and a growth that made every session more expensive was invisible in review.
+**Decision:**
+- `npm run context-cost` estimates the startup read in five parts, the way AGENTS.md prescribes it: AGENTS.md; the largest of CLAUDE.md, GEMINI.md and codex.md that names AGENTS.md and is not a copy of it (one agent reads one entry file, so the most expensive stands for all); the session brief without the open-pull-request line, which needs gh and the network; the latest session note; the skills list, one line per skill. About four characters per token, line endings counted as LF; each part rounds up and the total is their sum.
+- `startupTokenBudget` in `.harness/manifest.json` is optional. When set, lint fails above it and names the three largest parts; without it there is no check. The budget is this repository's: `create-harness` drops it from a new adopter's manifest, as it drops `frameworkRepository`, and `harness-upgrade` keeps an adopter's own value, since it refreshes only the framework's manifest keys.
+- Measured when the feature landed (commit of feat-069, before its session note): this repository 7438 tokens (AGENTS.md 5265, CLAUDE.md 169, brief 463, latest note 1043, skills list 498); a fresh `create-harness` adopter, git-initialised with one commit, 6038 tokens (AGENTS.md 5265, CLAUDE.md 169, brief 106, no session note, skills list 498).
+- This repository's budget is 9000: the measurement plus 20%, rounded up to the next 500. The margin covers the brief and the latest note changing from session to session (a long note is about 1000 tokens); a lasting growth of AGENTS.md or the skills list fails lint and has to be decided, by trimming or by raising the budget in a reviewed change.
+**Alternatives considered:**
+- Count real tokens with a tokenizer — rejected: each agent's tokenizer differs and would add a dependency; four characters per token is the usual rule of thumb, and the budget compares the repository with itself over time, which an estimate does as well.
+- Run `npm run brief` as a child process and measure its output — rejected: it would ask gh for the open pull request on every lint, a network call in the fastest layer; the brief is measured in-process without that one line.
+- Count every entry file, or CLAUDE.md only — rejected: an agent reads one of them; the largest keeps the budget true for any agent.
+- Ship the budget to adopters — rejected: it was measured on this repository's files; an adopter's AGENTS.md, notes and skills differ, so it sets its own from `npm run context-cost`.
+**Consequences:**
+- Positive: the cost of starting a session is a number in the repository, and growing it past the budget is a visible decision instead of drift.
+- Negative: the estimate leaves out what an agent opens beyond the prescribed steps (feature_list.json entries, docs) and the agent's own system prompt, so it is a floor, not the whole bill; the brief part depends on the branch and working tree, so the number moves a little between runs.
