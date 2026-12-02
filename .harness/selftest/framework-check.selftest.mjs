@@ -5292,7 +5292,10 @@ test("lint: startupTokenBudget below the total fails naming the largest part; at
     result = run(root, "lint:context-cost", [], NO_GIT(root));
     assert.equal(result.exit, 1, result.output);
     assert.match(result.output, new RegExp(`about ${total} tokens, over startupTokenBudget ${total - 1}`));
-    assert.match(result.output, /largest parts: AGENTS\.md 100, /, "the largest part first");
+    const parts = costParts(run(root, "context-cost", [], NO_GIT(root)).stdout);
+    const largest = [...parts].sort((a, b) => b.tokens - a.tokens).slice(0, 3).map((part) => `${part.label} ${part.tokens}`).join(", ");
+    assert.ok(largest.startsWith("AGENTS.md 100, "), largest);
+    assert.ok(result.output.includes(`largest parts: ${largest} (npm run context-cost`), "the three largest parts, largest first, and no more");
     assert.match(run(root, "context-cost", [], NO_GIT(root)).stdout, new RegExp(`^Budget: ${total - 1} tokens .* over`, "m"));
 
     write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: total }));
@@ -5304,7 +5307,31 @@ test("lint: startupTokenBudget below the total fails naming the largest part; at
     result = run(root, "lint:context-cost", [], NO_GIT(root));
     assert.equal(result.exit, 1);
     assert.match(result.output, /startupTokenBudget must be a positive integer/);
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: 0 }));
+    result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /startupTokenBudget must be a positive integer/);
   } finally {
     cleanup(root);
+  }
+});
+
+test("context-cost and its lint check never ask gh: the brief is measured without the open-pull-request line (feat-069)", () => {
+  const repo = prFixture();
+  try {
+    assert.equal(run(repo.root, "pr", [], repo.env).exit, 0);
+    const brief = run(repo.root, "brief", [], repo.env).stdout;
+    assert.match(brief, /^Pull request already open for feat\/x/m, "the fixture's branch has an open pull request");
+    const calls = repo.calls().length;
+    const cost = run(repo.root, "context-cost", [], repo.env);
+    assert.equal(cost.exit, 0, cost.output);
+    const briefPart = costParts(cost.stdout).find((part) => part.label.startsWith("session brief"));
+    const withoutPr = brief.replace(/\r?\n$/, "").split(/\r?\n/).filter((line) => !line.startsWith("Pull request already open")).join("\n");
+    assert.equal(briefPart.chars, withoutPr.length);
+    write(repo.root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: 1 }));
+    assert.equal(run(repo.root, "lint:context-cost", [], repo.env).exit, 1);
+    assert.equal(repo.calls().length, calls, "neither context-cost nor lint called gh");
+  } finally {
+    repo.done();
   }
 });
