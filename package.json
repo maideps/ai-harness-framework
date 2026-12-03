@@ -71,6 +71,7 @@
     "skill": "node scripts/framework-check.mjs skill",
     "pr": "node scripts/framework-check.mjs pr",
     "next": "node scripts/framework-check.mjs next",
+    "run-plan": "node scripts/framework-check.mjs run-plan",
     "context-cost": "node scripts/framework-check.mjs context-cost",
     "sweep": "node scripts/harness-sweep.mjs",
     "setup": "node scripts/framework-check.mjs setup",

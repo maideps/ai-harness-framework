@@ -1,0 +1,31 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
+      "answer": "'Runs Claude Code headless' means spawning `claude -p <prompt>` (print mode) with the checkout as working directory and stdin closed; the prompt is nextSessionPrompt(feature), the same text npm run next prints. 'A fixed allow-list of harness commands, everything else denied' means `--permission-mode dontAsk` (never prompts; denies anything not pre-approved) plus `--allowedTools` with a constant list written in the runner: the file tools (Read, Edit, Write, Glob, Grep), Agent (the fresh-context review), and Bash limited to `npm run *`, `node scripts/framework-check.mjs *`, `./init.sh` and the local git verbs a feature cycle uses (status, diff, log, show, add, commit, checkout -b, switch -c, branch, rev-parse). Pushing and the pull request happen inside npm run pr, so no git push or gh rule is granted. '--budget-usd <x>' is passed as `--max-budget-usd <x>` to every session, so it caps each session, not the run: total spend is at most n times x. '<stamp>' is the session's UTC start time as YYYYMMDDTHHMMSSZ. 'Offered twice in a row' means the feature npm run next offers now is the one the previous session was started for; run-plan stops before starting a second session for it. 'Refuses' means exit 1 without starting any session.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which inputs and edge cases does the behavior not cover (empty, missing, duplicate, very large, other platforms)?",
+      "answer": "--max must be a positive integer and --budget-usd a positive number; anything else (missing value, 0, negative, text) is refused like a missing --max. CLAUDE_BIN ending in .mjs/.js/.cjs runs through node, the same rule runGh applies to GH_BIN, which is how the tests' stub runs on every OS. A binary that cannot be started (ENOENT) stops the run with a message naming CLAUDE_BIN; on Windows an npm-installed claude is a .cmd shim that Node cannot spawn without a shell, so the docs say to point CLAUDE_BIN at claude.exe there. The log directory gets the same self-ignoring .harness/logs/.gitignore verify-feature writes, so a session never sees its own log as an uncommitted change. A session that changes branch (a feature branch stacked on the current one) is followed: the next prompt names the branch the checkout is on, as npm run next does.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What happens on each error case: what is reported, and what is left unchanged?",
+      "answer": "Every stop prints one line saying why, then the summary (sessions run, each feature with exit code). Exit 0: the plan is done, --max sessions have run, or every planned feature waits on dependencies. Exit 1: refused at the start (no or invalid --max, invalid --budget-usd, a feature already active), the agent binary cannot be started, a session exits non-zero, the same feature is offered again, or a session leaves a feature active. Nothing is undone: commits, branches and pull requests a session made stay, and every session's log stays under .harness/logs/run-plan/.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Which files and docs will the change touch, and which must stay untouched?",
+      "answer": "Touched: scripts/framework-check.mjs (the run-plan mode and help text), package.json and Makefile (the run-plan mirror), AGENTS.md (the mirror list, and the Autonomy section line that an agent never starts run-plan), docs/HARNESS.md (regenerated), docs/USAGE.md and templates/docs/USAGE.md (the Autonomy section: command, permissions granted, cost), DECISIONS.md (one line under D-074), .harness/selftest/framework-check.selftest.mjs (runner tests with a stub CLAUDE_BIN), plus the usual session bookkeeping and README.md/docs/quality-document.md after the gate. Untouched: .harness/autonomy.json and its lint, npm run next and npm run pr behavior, and feature_list.json.",
+      "source": "AGENTS.md"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "The runner tests cover running in order with npm run next's prompt, the stops (plan done, --max, non-zero exit, repeat offer), the refusals (no --max, active feature), one log per session, and the flags passed to the binary (allow-list, dontAsk, --max-budget-usd only when given), which the stub records. The per-session line and summary are asserted in the same tests. The docs sentence (USAGE and its template, D-074) and the AGENTS.md line are not tested beyond lint's command-surface check (run-plan must appear in AGENTS.md and the generated docs/HARNESS.md); the review checks their content.",
+      "source": ".harness/selftest/framework-check.selftest.mjs"
+    }
+  ]
+}
