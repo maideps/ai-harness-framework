@@ -9,7 +9,9 @@ AI Harness Framework is a reusable project harness for engineering teams that wa
 - explicit about progress, decisions, and blockers
 - portable across different application stacks
 
-The product is the harness itself: instructions, state files, verification entrypoints, and templates that another development repository can adopt with minimal customization.
+The product is the harness itself: instructions, state files, verification entrypoints, and templates that another development repository can adopt with minimal customization. Its central rule is that an agent cannot mark its own work as done: a feature passes only through the verification gate, after a review by a context that did not write it.
+
+"Harness" means a repository harness, the scaffolding inside a repository that keeps a coding agent on track. It is not an agent runtime (it runs alongside Claude Code, Codex or Gemini CLI) and not a benchmark or evaluation harness.
 
 ## Primary Users
 

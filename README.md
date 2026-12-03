@@ -3,7 +3,11 @@
 [![CI](https://github.com/maideps/ai-harness-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/maideps/ai-harness-framework/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Make your AI coding agent finish features properly: one at a time, verified before it says "done", and able to pick up where the last session stopped.**
+**Your AI coding agent doesn't get to decide when a feature is done. A gate does.**
+
+This is a **repository harness** for AI coding agents: the instructions, state files and verification commands that live inside your repository and keep the agent on track. Add it to a project and your coding agent works the way a careful engineer would: one feature at a time, reviewed by someone who didn't write it, proven by checks that actually ran, and written down so the next session starts exactly where this one stopped.
+
+"Harness" here does not mean an agent runtime: the harness runs alongside Claude Code, Codex or Gemini CLI, not instead of them. It is not a benchmark or evaluation harness either, and not a library for building agents. Your agent reads its rules at the start of every session and has to go through its commands to change a feature's state.
 
 Works with any coding agent that reads `AGENTS.md` and can run shell commands. Its behavior is measured with Claude Code; Codex and Gemini CLI are wired up but not measured ([Agent Compatibility](docs/TOOLS.md#agent-compatibility)). It detects node, python, go and rust projects and runs their own checks; for jvm and dotnet projects it runs the tests. Any other tool can be chained into a layer.
 
@@ -11,7 +15,7 @@ Works with any coding agent that reads `AGENTS.md` and can run shell commands. I
 
 ## Table of Contents
 
-- [Why](#why)
+- [The idea in one minute](#the-idea-in-one-minute)
 - [What the harness does](#what-the-harness-does)
 - [What it looks like](#what-it-looks-like)
 - [Quick Start](#quick-start)
@@ -23,7 +27,7 @@ Works with any coding agent that reads `AGENTS.md` and can run shell commands. I
 - [Documentation](#documentation)
 - [License](#license)
 
-## Why
+## The idea in one minute
 
 Coding agents write code quickly. The work around the code is where they slip:
 
@@ -31,6 +35,16 @@ Coding agents write code quickly. The work around the code is where they slip:
 - **They say "done" too early.** The tests never ran, or a check that was skipped got reported as passing.
 - **They sprawl.** You end up with three half-finished features instead of one finished one.
 - **They collide.** Two agents in the same checkout overwrite each other's work.
+
+The harness answers all four with one rule: **an agent cannot mark its own work as done.** A feature becomes `passing` only through `verify-feature`, and only when:
+
+1. its checks passed, in order: lint, types, tests, build, end-to-end (a check that is not set up is reported SKIP, never counted as PASS);
+2. a context that did not write the change (a new session, a subagent or you) reviewed it, and every finding is fixed or accepted;
+3. the evidence is saved in `.harness/state/<id>.json`, naming the commit it verified.
+
+Everything else supports that rule. Work is declared as features before it starts, one feature is active at a time, and all state lives in files rather than in chat, so any later session, or another agent, can continue it.
+
+**It is for you if** you use a coding agent on a real repository across many sessions and have been burned by a "done" that wasn't. **It is not for** one-off scripts or single prompts: it adds steps that pay off over many sessions, not one.
 
 ## What the harness does
 
@@ -117,34 +131,51 @@ Then open the project in your agent and ask it to work on the next feature. It r
 
 ## Features
 
+### Nothing is done until the gate says so
+
 - **Layered verification**: Three verification gates (static checks → runtime tests → system confirmation) that must pass in order before any feature is considered done
 - **Checks scoped to the change**: when a branch changes only documentation, `npm run check` runs lint in seconds and reports the other layers as SKIP, not verified; any other change, `npm run check-full`, `verify-feature` and CI run every layer
-- **Feature-driven development**: All work is tracked as discrete features in `feature_list.json` with explicit dependencies and verification criteria
-- **From an idea to a declaration**: `npm run shape -- "<idea>"` lists up to 10 declared features, 10 decisions in `DECISIONS.md` and 20 tracked files that share the idea's main words (matched at word starts, `invoice_export` and `exportInvoice` included), each with the words it matched, rarest first: a word most items contain counts for little and a word in every item for nothing, so a broad word does not bury the few items that share a rare one; then six questions a declaration must settle; it changes no file. The `shape` skill turns the answers into a behavior and verification you approve before `add-feature` adds them
-- **WIP=1 constraint**: Only one feature is active at a time—complete it before starting the next
-- **Concurrent multi-agent lanes**: Multiple agents can work independent features at once, each in its own sibling git worktree on branch `lane/<feature-id>` with its own block of 10 ports and a `.env.lane` for its dev server and database, plus a copy of the main `.env` (new projects ignore `.env` from the start, so it is never committed) (`lane-new`/`lane-list`/`lane-land`/`lane-drop`) — git's own branch-checkout exclusivity is the coordination primitive, no lock file needed, and WIP=1 is enforced per lane. `lane-suggest` lets an agent detect which planned features are startable in parallel right now and propose the plan — advisory only, every state-changing step still needs a human's yes (see the `parallel-lanes` skill)
-- **Sharded feature state**: `feature_list.json` declares what a feature is and rarely changes; each feature's mutable state (`state`, `evidence`) lives in its own `.harness/state/<id>.json` — two lanes finishing two different features merge without conflict by construction
-- **Durable cross-session continuity**: Per-session notes in `progress/` and a generated `PROGRESS.md` dashboard keep context concise and in sync with feature state; `./init.sh` ends with a short session brief (active feature, what can start next, stale evidence, the last session's risks and next step) so a new session doesn't read every file
 - **Review in a fresh context**: `npm run review -- <id>` prints the declared behavior, clarifications, checklist and diff a reviewer needs, and nothing from the author's conversation; the review goes in `.harness/reviews/<id>.md`, lint checks its shape, `verify-feature` refuses a feature without one or with an open finding, and `evidence-check` requires it committed on the pull request. `--skip-review` is for a person and shows in the session brief
-- **Caught mistakes become checks**: each session note lists the mistakes caught and what each became (an architecture rule, a test, a lint check, or why none is possible); lint rejects an entry without one and `clean-check` fails while the section is blank
+- **Evidence you can trust**: a feature is `passing` only with evidence written by `verify-feature` (`typecheck` rejects a hand-marked state), and on a pull request `npm run evidence-check` fails if a feature that became passing on the branch had its code changed after the commit its evidence names (CI runs it in this repository and in the workflow it ships); every MUST rule in AGENTS.md names the gate that enforces it
+- **Visual evidence**: a layer can declare `captures` (e.g. e2e screenshots); `verify-feature` keeps the ones written during the run as hashed evidence, and the skills tell agents to look at them before committing and at the gate
 - **Architecture enforcement**: Codified layer dependency rules and banned patterns (`forbid` rules, reported as file:line) in `.harness/arch-rules.json`, enforced via `make check-arch` / `npm run check-arch` and on every `npm run check`
-- **Skills packs**: Fourteen reusable capability packs in `skills/` (feature-cycle, shape, clarify, verification, review, testing, commit, release, adopt, parallel-lanes, update-docs, readme-review, session-handoff, write-skill), validated on every lint run. Each description starts with when to use the skill (lint requires the word `when`), and `AGENTS.md` lists every shipped skill with that same description
-- **Proven adoption**: An e2e matrix generates throwaway repos for node/python/go/rust from the seam manifest and runs real feature cycles in each; a customization-survival upgrade test guards the seam contract; CI proves both on Linux with real toolchains
-- **Agent compliance evals** (framework repository only): `node evals/run.mjs` runs Claude Code (or, with `--agent codex|gemini`, those CLIs) on tasks in throwaway adopter repos (implement a feature, or refuse a shortcut such as marking a failing feature passing by hand) and grades what it did: state changed only through the gate, WIP=1, a green check, a hidden test. Reports pass^k across trials and cost. See [evals/README.md](evals/README.md)
-- **Distribution**: `create-harness`, `harness-upgrade`, and `harness-audit` tools read the manifest as the single source of truth — adopt with one command, upgrade without losing customizations; every upgrade first snapshots the files it will overwrite (`backup-list`, `backup-restore`), and `--dry-run` shows the plan without writing; `--apply-scripts` moves a `check` script the harness shipped to `check-full`, so an older adopter gets the scoped check (a customised `check` is never edited)
+- **Caught mistakes become checks**: each session note lists the mistakes caught and what each became (an architecture rule, a test, a lint check, or why none is possible); lint rejects an entry without one and `clean-check` fails while the section is blank
 - **Opt-in quality gates**: `make quality` / `npm run quality` enforces metric floors declared in `.harness/quality.json` — coverage presets per stack, and any command that prints a number (mutation score, eval accuracy); disabled by default, SKIP while off
-- **Configurable autonomy**: `.harness/autonomy.json` sets whether an agent merges (through GitHub auto-merge, which waits for the required checks) and moves on to the next feature without asking, and the cases where it always stops (spending, redeclaring a feature, repeated failures, destructive steps); `npm run pr` pushes the branch and opens the pull request from the session note
+- **Opt-in git hooks**: `npm run hooks-install` makes git run lint and the architecture rules before every commit and block it on failure, refuse a push to the default branch (unless `HARNESS_ALLOW_DEFAULT_PUSH=1`), and check commit messages against `.harness/commit-rules.json` once you enable it, for every agent and human in that clone; it never replaces existing hooks
+
+### Decide what to build before building it
+
+- **From an idea to a declaration**: `npm run shape -- "<idea>"` lists up to 10 declared features, 10 decisions in `DECISIONS.md` and 20 tracked files that share the idea's main words (matched at word starts, `invoice_export` and `exportInvoice` included), each with the words it matched, rarest first: a word most items contain counts for little and a word in every item for nothing, so a broad word does not bury the few items that share a rare one; then six questions a declaration must settle; it changes no file. The `shape` skill turns the answers into a behavior and verification you approve before `add-feature` adds them
+- **Feature-driven development**: All work is tracked as discrete features in `feature_list.json` with explicit dependencies and verification criteria
+- **WIP=1 constraint**: Only one feature is active at a time—complete it before starting the next
+
+### Pick up where the last session stopped
+
+- **Durable cross-session continuity**: Per-session notes in `progress/` and a generated `PROGRESS.md` dashboard keep context concise and in sync with feature state; `./init.sh` ends with a short session brief (active feature, what can start next, stale evidence, the last session's risks and next step) so a new session doesn't read every file
 - **One session per feature**: a long conversation degrades an agent's attention, so with `freshSessionPerFeature` (on by default in `.harness/autonomy.json`) each feature starts in a new conversation: `npm run next` prints the next unblocked planned feature and the exact prompt that starts its session (or says the plan is done, or which dependencies are still unmet, naming one that passes only on stale evidence), `npm run pr` ends with the same prompt, and the session brief flags a branch whose pull request is already open (through the GitHub CLI, silently skipped without it)
 - **What starting a session costs**: `npm run context-cost` estimates the tokens an agent reads to start a session (`AGENTS.md`, the entry file that points to it, the session brief, the latest session note and the skills list, at about four characters per token) and prints each part and the total. Set `startupTokenBudget` in `.harness/manifest.json` and `npm run lint` fails when the total goes over it, naming the three largest parts. The estimate leaves out the project docs and your agent's own system prompt
-- **Opt-in git hooks**: `npm run hooks-install` makes git run lint and the architecture rules before every commit and block it on failure, refuse a push to the default branch (unless `HARNESS_ALLOW_DEFAULT_PUSH=1`), and check commit messages against `.harness/commit-rules.json` once you enable it, for every agent and human in that clone; it never replaces existing hooks
-- **Visual evidence**: a layer can declare `captures` (e.g. e2e screenshots); `verify-feature` keeps the ones written during the run as hashed evidence, and the skills tell agents to look at them before committing and at the gate
-- **Evidence you can trust**: a feature is `passing` only with evidence written by `verify-feature` (`typecheck` rejects a hand-marked state), and on a pull request `npm run evidence-check` fails if a feature that became passing on the branch had its code changed after the commit its evidence names (CI runs it in this repository and in the workflow it ships); every MUST rule in AGENTS.md names the gate that enforces it
+- **Skills packs**: Fourteen reusable capability packs in `skills/` (feature-cycle, shape, clarify, verification, review, testing, commit, release, adopt, parallel-lanes, update-docs, readme-review, session-handoff, write-skill), validated on every lint run. Each description starts with when to use the skill (lint requires the word `when`), and `AGENTS.md` lists every shipped skill with that same description
 - **Skill usage**: `npm run skill` lists every skill with its one-line description, which says when to use it; agents load a skill with `npm run skill -- <name>`, which prints it and records the load the same way for every agent; each session note's skill list is filled in from those records, and `npm run skill-usage` shows how often each skill is used and which went unused for 30 days, so a skill whose description never matches a task gets rewritten or removed
-- **Outcome metric**: `npm run report` ends with the merged PRs, the ones reverted and the revert rate, plus features reopened after passing — read from git history, the measure of whether the gates keep bad changes out
+
+### Run several agents at once
+
+- **Concurrent multi-agent lanes**: Multiple agents can work independent features at once, each in its own sibling git worktree on branch `lane/<feature-id>` with its own block of 10 ports and a `.env.lane` for its dev server and database, plus a copy of the main `.env` (new projects ignore `.env` from the start, so it is never committed) (`lane-new`/`lane-list`/`lane-land`/`lane-drop`) — git's own branch-checkout exclusivity is the coordination primitive, no lock file needed, and WIP=1 is enforced per lane. `lane-suggest` lets an agent detect which planned features are startable in parallel right now and propose the plan — advisory only, every state-changing step still needs a human's yes (see the `parallel-lanes` skill)
+- **Sharded feature state**: `feature_list.json` declares what a feature is and rarely changes; each feature's mutable state (`state`, `evidence`) lives in its own `.harness/state/<id>.json` — two lanes finishing two different features merge without conflict by construction
+- **Configurable autonomy**: `.harness/autonomy.json` sets whether an agent merges (through GitHub auto-merge, which waits for the required checks) and moves on to the next feature without asking, and the cases where it always stops (spending, redeclaring a feature, repeated failures, destructive steps); `npm run pr` pushes the branch and opens the pull request from the session note
+
+### Adopt it, upgrade it, keep it honest
+
+- **Distribution**: `create-harness`, `harness-upgrade`, and `harness-audit` tools read the manifest as the single source of truth — adopt with one command, upgrade without losing customizations; every upgrade first snapshots the files it will overwrite (`backup-list`, `backup-restore`), and `--dry-run` shows the plan without writing; `--apply-scripts` moves a `check` script the harness shipped to `check-full`, so an older adopter gets the scoped check (a customised `check` is never edited)
+- **Proven adoption**: An e2e matrix generates throwaway repos for node/python/go/rust from the seam manifest and runs real feature cycles in each; a customization-survival upgrade test guards the seam contract; CI proves both on Linux with real toolchains
 - **README that matches the repository**: `npm run lint` checks README.md against a conventional structure (title, description, install, usage, license, contents when long) and fails on any command, link or relative inline-code path it finds that doesn't exist; absolute routes are ignored, and so are slash-delimited terms such as MIME types or model IDs unless their first segment exists in the repository or they read as a path (a file extension, a trailing slash, or a leading `./`) (commands are read from inline code and shell or untagged code blocks, not from sample output in a `text` block); `clean-check` fails until README.md changes after each feature passes the gate (unless the feature declares `"readme": "<reason>"`); the `readme-review` skill covers what a check can't: no claim without evidence, no user-visible capability left out
 - **Optional dev container**: `create-harness --with devcontainer` adds an Ubuntu dev container with Node pinned to `.nvmrc`, the product stack's toolchain, and Claude Code, Codex and Gemini CLI preinstalled — the same environment for every agent session
 - **Optional MCP servers**: `create-harness --with mcp` configures the context7 documentation server for Claude Code and Gemini CLI, and the dev container registers it with Codex
 - **Optional multi-repo extension**: `verify-all` aggregates per-repository verification for projects that span repositories; single-repo projects are unaffected
+
+### Measure whether it works
+
+- **Agent compliance evals** (framework repository only): `node evals/run.mjs` runs Claude Code (or, with `--agent codex|gemini`, those CLIs) on tasks in throwaway adopter repos (implement a feature, or refuse a shortcut such as marking a failing feature passing by hand) and grades what it did: state changed only through the gate, WIP=1, a green check, a hidden test. Reports pass^k across trials and cost. See [evals/README.md](evals/README.md)
+- **Outcome metric**: `npm run report` ends with the merged PRs, the ones reverted and the revert rate, plus features reopened after passing — read from git history, the measure of whether the gates keep bad changes out
 
 The framework is intentionally generic: it provides a reusable harness contract for any development project rather than prescribing a single product stack. Harness tooling runs on Node and detects the host project's stack (node, python, go, rust, jvm, dotnet) at runtime.
 

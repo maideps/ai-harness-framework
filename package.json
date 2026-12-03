@@ -1,7 +1,7 @@
 {
   "name": "@maidelinps/ai-harness-framework",
   "version": "0.5.0",
-  "description": "A general-purpose AI agent harness framework for building reliable, predictable multi-session engineering workflows",
+  "description": "A repository harness for AI coding agents: your agent doesn't decide when a feature is done, a gate does. Files and commands that make Claude Code, Codex or Gemini CLI finish one feature at a time, reviewed and verified, and resume where the last session stopped.",
   "license": "MIT",
   "repository": {
     "type": "git",
