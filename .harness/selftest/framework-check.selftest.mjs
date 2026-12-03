@@ -5620,3 +5620,162 @@ test("context-cost and its lint check never ask gh: the brief is measured withou
     repo.done();
   }
 });
+
+// ---- feat-072: run the plan unattended ----------------------------------------------------
+
+// A stub Claude Code: records its arguments and whether it ran inside run-plan, prints a line
+// into the session log, then by STUB_MODE marks the offered feature passing and commits it
+// (pass), does the same on a new branch feat/<id> (branch), leaves it active (active), exits 3
+// (fail), or does nothing (noop), so run-plan is offered the same feature again.
+const CLAUDE_STUB = `import { appendFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+const args = process.argv.slice(2);
+appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, runPlan: process.env.HARNESS_RUN_PLAN ?? null }) + "\\n");
+const id = /Work on (feat-\\d+)/.exec(args[args.indexOf("-p") + 1] ?? "")?.[1];
+console.log("stub session for " + id);
+const mode = process.env.STUB_MODE || "pass";
+if (mode === "fail") process.exit(3);
+if (mode === "noop") process.exit(0);
+if (mode === "branch") execFileSync("git", ["checkout", "-q", "-b", "feat/" + id]);
+writeFileSync(".harness/state/" + id + ".json", JSON.stringify({ state: mode === "active" ? "active" : "passing", evidence: "" }) + "\\n");
+execFileSync("git", ["add", "-A"]);
+execFileSync("git", ["commit", "-q", "-m", "finish " + id]);
+`;
+
+function runPlanFixture(states) {
+  const root = progressFixture([], PLAN(states));
+  git(root, "init", "-q", "-b", "master");
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  write(root, ".stub/claude-stub.mjs", CLAUDE_STUB);
+  write(root, ".gitignore", ".stub/\n");
+  commitAll(root, "base");
+  const env = (mode = "pass") => ({ CLAUDE_BIN: path.join(root, ".stub", "claude-stub.mjs"), STUB_LOG: path.join(root, ".stub", "calls.log"), STUB_MODE: mode });
+  const calls = () => (existsSync(path.join(root, ".stub", "calls.log")) ? readFileSync(path.join(root, ".stub", "calls.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const logs = () => (existsSync(path.join(root, ".harness/logs/run-plan")) ? readdirSync(path.join(root, ".harness/logs/run-plan")).sort() : []);
+  return { root, env, calls, logs };
+}
+
+const promptOf = (args) => args[args.indexOf("-p") + 1];
+const RUN_PLAN_UNSET = { unset: ["HARNESS_RUN_PLAN"] };
+
+test("run-plan: runs one session per feature in order with npm run next's prompt, follows the branch, logs each, and stops when the plan is done (feat-072)", () => {
+  const plan = runPlanFixture({ "feat-001": ["planned"], "feat-002": ["planned", ["feat-001"]] });
+  try {
+    const firstPrompt = /--- prompt for the next session ---\r?\n(.+)\r?\n--- end of prompt ---/.exec(run(plan.root, "next").stdout)?.[1];
+    assert.match(firstPrompt, /Create feat-001's branch from master\./);
+    const result = run(plan.root, "run-plan", ["--max", "5", "--budget-usd", "2.5"], plan.env("branch"), RUN_PLAN_UNSET);
+    assert.equal(result.exit, 0, result.output);
+    const lines = result.stdout.trim().split(/\r?\n/);
+    assert.match(lines[0], /^feat-001: exit 0, [\d.]+ m?s, log \.harness\/logs\/run-plan\/feat-001-\d{8}T\d{6}Z\.log$/);
+    assert.match(lines[1], /^feat-002: exit 0, [\d.]+ m?s, log \.harness\/logs\/run-plan\/feat-002-\d{8}T\d{6}Z\.log$/);
+    assert.equal(lines[2], "Stopped: No planned feature left: the plan is done");
+    assert.equal(lines[3], "Summary: 2 session(s) run: feat-001 (exit 0), feat-002 (exit 0)");
+    const [first, second] = plan.calls();
+    assert.equal(plan.calls().length, 2);
+    assert.equal(promptOf(first.args), firstPrompt, "the first session gets exactly the prompt npm run next printed");
+    assert.equal(promptOf(second.args), firstPrompt.replaceAll("feat-001", "feat-002").replace("branch from master.", "branch from feat/feat-001."),
+      "the second prompt is npm run next's for feat-002, branching from the branch the first session left checked out");
+    assert.deepEqual([first.runPlan, second.runPlan], ["1", "1"], "every session runs with HARNESS_RUN_PLAN set");
+    const argAfter = (flag) => first.args[first.args.indexOf(flag) + 1];
+    assert.equal(argAfter("--permission-mode"), "dontAsk");
+    assert.equal(argAfter("--output-format"), "stream-json");
+    assert.ok(first.args.includes("--verbose"));
+    const allowed = argAfter("--allowedTools").split(",");
+    for (const tool of ["Read", "Edit", "Agent", "Skill", "Bash(npm run *)", "Bash(./init.sh)", "Bash(git commit *)"]) assert.ok(allowed.includes(tool), tool);
+    assert.ok(!allowed.some((tool) => /git (push|branch)|gh |Bash\(\*\)/.test(tool)), allowed.join(","));
+    assert.deepEqual(first.args.slice(-2), ["--max-budget-usd", "2.5"]);
+    assert.deepEqual(plan.logs().map((name) => name.replace(/-\d{8}T\d{6}Z\.log$/, "")), ["feat-001", "feat-002"], "one log per session");
+    assert.match(readFileSync(path.join(plan.root, lines[0].split("log ")[1]), "utf8"), /stub session for feat-001/);
+    assert.equal(git(plan.root, "status", "--porcelain"), "", "the logs are ignored, so no session sees them as uncommitted");
+  } finally {
+    cleanup(plan.root);
+  }
+});
+
+test("run-plan: stops at --max, and passes no budget flag without --budget-usd (feat-072)", () => {
+  const plan = runPlanFixture({ "feat-001": ["planned"], "feat-002": ["planned"] });
+  try {
+    const result = run(plan.root, "run-plan", ["--max", "1"], plan.env(), RUN_PLAN_UNSET);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Stopped: 1 session\(s\) run, the --max you approved$/m);
+    assert.match(result.stdout, /^Summary: 1 session\(s\) run: feat-001 \(exit 0\)$/m);
+    assert.equal(plan.calls().length, 1);
+    assert.ok(!plan.calls()[0].args.includes("--max-budget-usd"));
+  } finally {
+    cleanup(plan.root);
+  }
+});
+
+test("run-plan: stops on a non-zero exit, a feature offered again or left active, even on the last session --max allows (feat-072)", () => {
+  for (const [mode, max, line, stopped] of [
+    ["fail", "5", /^feat-001: exit 3, /m, /^Stopped: the session for feat-001 exited 3: see \.harness\/logs\/run-plan\/feat-001-\S+\.log$/m],
+    ["noop", "5", /^feat-001: exit 0, /m, /^Stopped: feat-001 is offered again: its session ended without finishing it \(see \.harness\/logs\/run-plan\/feat-001-\S+\.log\)$/m],
+    ["noop", "1", /^feat-001: exit 0, /m, /^Stopped: feat-001 is offered again/m],
+    ["active", "1", /^feat-001: exit 0, /m, /^Stopped: feat-001 — Name feat-001 is active: finish it before starting another feature \(WIP=1\)$/m],
+  ]) {
+    const label = `${mode} --max ${max}`;
+    const plan = runPlanFixture({ "feat-001": ["planned"], "feat-002": ["planned"] });
+    try {
+      const result = run(plan.root, "run-plan", ["--max", max], plan.env(mode), RUN_PLAN_UNSET);
+      assert.equal(result.exit, 1, `${label}: ${result.output}`);
+      assert.match(result.stdout, line, label);
+      assert.match(result.stdout, stopped, label);
+      assert.equal(plan.calls().length, 1, `${label}: no second session`);
+      assert.equal(plan.logs().length, 1, label);
+    } finally {
+      cleanup(plan.root);
+    }
+  }
+});
+
+test("run-plan: refuses bad arguments, a feature already active, a missing binary and a run inside a run-plan session; starts no session (feat-072)", () => {
+  const plan = runPlanFixture({ "feat-001": ["planned"] });
+  try {
+    for (const [args, message] of [
+      [[], /--max <n> is required.*spends tokens/],
+      [["--max"], /--max <n> is required/],
+      [["--max", "0"], /--max <n> is required/],
+      [["--max", "two"], /--max <n> is required/],
+      [["--max", "1.5"], /--max <n> is required/],
+      [["--max", "1", "--budget-usd"], /--budget-usd must be a positive number/],
+      [["--max", "1", "--budget-usd", "0"], /--budget-usd must be a positive number/],
+      [["--max", "1", "--budget-usd", "lots"], /--budget-usd must be a positive number/],
+      [["--max", "1", "--budget-usd", "Infinity"], /--budget-usd must be a positive number/],
+      [["--max", "1", "--budget-usd", "0x10"], /--budget-usd must be a positive number/],
+      [["--max", "1", "--max-budget-usd", "5"], /unknown argument --max-budget-usd/],
+    ]) {
+      const result = run(plan.root, "run-plan", args, plan.env(), RUN_PLAN_UNSET);
+      assert.equal(result.exit, 1, `${args.join(" ")}: ${result.output}`);
+      assert.match(result.output, message, args.join(" "));
+    }
+    let result = run(plan.root, "run-plan", ["--max", "1"], { ...plan.env(), HARNESS_RUN_PLAN: "1" });
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, /refused inside a run-plan session: an agent never starts run-plan/);
+    result = run(plan.root, "run-plan", ["--max", "1"], { ...plan.env(), CLAUDE_BIN: "no-such-claude-binary-for-tests" }, RUN_PLAN_UNSET);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /^Stopped: cannot start no-such-claude-binary-for-tests \(ENOENT\)\. Set CLAUDE_BIN/m);
+    assert.match(result.stdout, /^Summary: 0 session\(s\) run$/m, "a binary that never started is no session");
+    assert.deepEqual(plan.logs(), [], "no log for a session that never started");
+    write(plan.root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "active", evidence: "" })}\n`);
+    result = run(plan.root, "run-plan", ["--max", "1"], plan.env(), RUN_PLAN_UNSET);
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /^Stopped: feat-001 — Name feat-001 is active: finish it before starting another feature \(WIP=1\)$/m);
+    assert.match(result.stdout, /^Summary: 0 session\(s\) run$/m);
+    assert.equal(plan.calls().length, 0, "no session started");
+  } finally {
+    cleanup(plan.root);
+  }
+});
+
+test("run-plan: with every planned feature waiting on dependencies it stops without a session and exits 0 (feat-072)", () => {
+  const plan = runPlanFixture({ "feat-001": ["blocked"], "feat-002": ["planned", ["feat-001"]] });
+  try {
+    const result = run(plan.root, "run-plan", ["--max", "3"], plan.env(), RUN_PLAN_UNSET);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^Stopped: No planned feature can start: feat-002 \(needs feat-001\)$/m);
+    assert.equal(plan.calls().length, 0);
+  } finally {
+    cleanup(plan.root);
+  }
+});

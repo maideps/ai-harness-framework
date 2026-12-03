@@ -43,6 +43,7 @@
 | `make report` | `npm run report` |
 | `make pr` | `npm run pr` |
 | `make next` | `npm run next` |
+| `make run-plan` | `npm run run-plan` |
 | `make context-cost` | `npm run context-cost` |
 | `make skill` | `npm run skill` |
 | `make skills-sync` | `npm run skills-sync` |

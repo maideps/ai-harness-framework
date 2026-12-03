@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature shape clarify activate review evidence-check check-full skill-usage skill skills-sync pr next context-cost backup-list backup-pin backup-unpin backup-restore
+.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature shape clarify activate review evidence-check check-full skill-usage skill skills-sync pr next run-plan context-cost backup-list backup-pin backup-unpin backup-restore
 
 # Every target delegates to the Node runner (scripts/framework-check.mjs) and is
 # mirrored 1:1 by an npm script, so `make check` ≡ `npm run check`.
@@ -175,6 +175,11 @@ pr:
 ## The next unblocked planned feature and the prompt that starts its session in a fresh context (feat-067).
 next:
 	@node scripts/framework-check.mjs next
+
+## For a person: run up to MAX headless Claude Code sessions, one per feature, with the next prompt; each spends tokens (feat-072).
+## Usage: make run-plan MAX=<n> [BUDGET=<usd per session>]
+run-plan:
+	@node scripts/framework-check.mjs run-plan $(if $(MAX),--max $(MAX)) $(if $(BUDGET),--budget-usd $(BUDGET))
 
 ## About how many tokens an agent reads to start a session, part by part, and the budget if set (feat-069).
 context-cost:

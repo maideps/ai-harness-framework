@@ -2582,6 +2582,82 @@ function printNext() {
   printNextPrompt(status.next);
 }
 
+// ---- Run the plan unattended (feat-072) ----------------------------------------------
+// An agent that cannot start a session itself stops after npm run pr. npm run run-plan starts
+// one headless Claude Code session per feature with npm run next's prompt, until a stop. Every
+// session spends tokens: starting run-plan is a person's approval of --max sessions of spend,
+// and AGENTS.md says an agent never starts it.
+
+// What a session may do without asking; --permission-mode dontAsk denies everything else.
+// Pushing and opening the pull request happen inside npm run pr, so no git push or gh rule;
+// no git branch rule either, since it also deletes and moves branches.
+const RUN_PLAN_ALLOWED_TOOLS = [
+  "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill",
+  "Bash(npm run *)", "Bash(node scripts/framework-check.mjs *)", "Bash(./init.sh)",
+  ...["status", "diff", "log", "show", "add", "commit", "checkout -b", "switch -c", "rev-parse"].map((verb) => `Bash(git ${verb} *)`),
+];
+
+// Set in every session's environment: the allow-list lets a session run npm scripts, so this
+// is what stops one from starting a nested run-plan nobody approved.
+const RUN_PLAN_SESSION_ENV = "HARNESS_RUN_PLAN";
+
+function runPlanOptions(argv) {
+  if (process.env[RUN_PLAN_SESSION_ENV]) fail("run-plan: refused inside a run-plan session: an agent never starts run-plan, only a person does");
+  const options = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    if (argv[i] !== "--max" && argv[i] !== "--budget-usd") fail(`run-plan: unknown argument ${argv[i]}; usage: run-plan --max <n> [--budget-usd <x>]`);
+    options[argv[i]] = argv[i + 1] ?? "";
+  }
+  const { "--max": max = "", "--budget-usd": budget } = options;
+  if (!/^[1-9]\d*$/.test(max)) {
+    fail("run-plan: --max <n> is required, a positive whole number: every session spends tokens, and n is how many sessions you approve (an agent never starts run-plan)");
+  }
+  if (budget !== undefined && !(/^(\d+\.?\d*|\.\d+)$/.test(budget) && Number(budget) > 0)) fail("run-plan: --budget-usd must be a positive number of dollars");
+  return { max: Number(max), budget };
+}
+
+function runPlan(argv) {
+  const { max, budget } = runPlanOptions(argv);
+  const bin = process.env.CLAUDE_BIN || "claude";
+  const [command, prefix] = /\.(mjs|cjs|js)$/.test(bin) ? [process.execPath, [bin]] : [bin, []];
+  const sessions = [];
+  const stop = (reason, code) => {
+    console.log(`Stopped: ${reason}`);
+    const ran = sessions.map((session) => `${session.id} (exit ${session.exit})`).join(", ");
+    console.log(`Summary: ${sessions.length} session(s) run${ran ? `: ${ran}` : ""}`);
+    process.exit(code);
+  };
+  // What the last session left is checked before --max, so the last one is judged too.
+  for (;;) {
+    const status = nextFeatureStatus();
+    if (status.active) stop(nextStatusMessage(status), 1);
+    if (!status.next) stop(nextStatusMessage(status), 0);
+    const feature = status.next;
+    if (feature.id === sessions.at(-1)?.id) stop(`${feature.id} is offered again: its session ended without finishing it (see ${sessions.at(-1).log})`, 1);
+    if (sessions.length === max) stop(`${max} session(s) run, the --max you approved`, 0);
+    mkdirSync(".harness/logs/run-plan", { recursive: true });
+    if (!existsSync(".harness/logs/.gitignore")) writeFileSync(".harness/logs/.gitignore", `*${EOL}`, "utf8");
+    const started = Date.now();
+    const log = `.harness/logs/run-plan/${feature.id}-${new Date(started).toISOString().replace(/[-:]|\.\d+/g, "")}.log`;
+    const fd = openSync(log, "w");
+    // stream-json logs every tool call and permission denial, not only the final reply.
+    const result = spawnSync(command, [
+      ...prefix, "-p", nextSessionPrompt(feature), "--output-format", "stream-json", "--verbose",
+      "--permission-mode", "dontAsk", "--allowedTools", RUN_PLAN_ALLOWED_TOOLS.join(","),
+      ...(budget ? ["--max-budget-usd", budget] : []),
+    ], { stdio: ["ignore", fd, fd], env: { ...process.env, [RUN_PLAN_SESSION_ENV]: "1" } });
+    closeSync(fd);
+    if (result.error) {
+      rmSync(log, { force: true });
+      stop(`cannot start ${bin} (${result.error.code ?? result.error.message}). Set CLAUDE_BIN to the Claude Code binary (on Windows, claude.exe: Node cannot start the npm claude.cmd shim)`, 1);
+    }
+    const exit = result.status ?? 1;
+    sessions.push({ id: feature.id, exit, log });
+    console.log(`${feature.id}: exit ${exit}, ${formatDuration(Date.now() - started)}, log ${log}`);
+    if (exit !== 0) stop(`the session for ${feature.id} exited ${exit}: see ${log}`, 1);
+  }
+}
+
 // ---- Opt-in push and commit-message hooks (feat-058, D-068) ------------------------
 // Installed with pre-commit (they live in the same core.hooksPath folder). pre-push refuses a
 // push to the default branch unless HARNESS_ALLOW_DEFAULT_PUSH=1; commit-msg applies the rules
@@ -4539,6 +4615,7 @@ function printHelp() {
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
   console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
   console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
+  console.log("  run-plan MAX=<n> [BUDGET=<usd>]  For a person: run up to n headless Claude Code sessions, one per feature, with next's prompt (spends tokens)");
   console.log("  context-cost     About how many tokens an agent reads to start a session, part by part; lint caps it at startupTokenBudget");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  skills-sync      Write .claude/skills/<name>/SKILL.md for every skill, so Claude Code offers it as /name");
@@ -4672,6 +4749,10 @@ switch (mode) {
   }
   case "next": {
     printNext();
+    break;
+  }
+  case "run-plan": {
+    runPlan(args);
     break;
   }
   case "lint:autonomy": {
