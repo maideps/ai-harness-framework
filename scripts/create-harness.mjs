@@ -272,9 +272,15 @@ export function adopt(root, { skipExisting = false, components = [] } = {}) {
   createRuntimeSurfaces(root);
   // Claude Code offers .claude/skills/ as /name (feat-071). Only missing wrappers are written,
   // like every other file here; a stale one is reported by lint, refreshed by skills-sync.
-  const wrappers = planSkillWrappers(root, skillNames(root)).filter((item) => item.action === "add");
+  const wrapperPlan = planSkillWrappers(root, skillNames(root));
+  const wrappers = wrapperPlan.filter((item) => item.action === "add");
   applySkillWrappers(root, wrappers);
-  return { core, templates, skillWrappers: wrappers.map((item) => item.file) };
+  return {
+    core,
+    templates,
+    skillWrappers: wrappers.map((item) => item.file),
+    skillWrapperClashes: wrapperPlan.filter((item) => item.action === "clash").map((item) => item.file),
+  };
 }
 
 const USAGE = "usage: node scripts/create-harness.mjs <target-dir> [--with <component>|--with=<component>]...";
@@ -328,6 +334,10 @@ function main() {
   console.log(`  CORE surfaces copied: ${result.core.length}`);
   console.log(`  Templates placed: ${result.templates.length}`);
   console.log(`  Claude Code skill wrappers written to .claude/skills/: ${result.skillWrappers.length}`);
+  if (result.skillWrapperClashes.length > 0) {
+    console.log("  Kept, not written by npm run skills-sync but named like a skill (rename yours so Claude Code finds the skill; lint fails until then):");
+    for (const file of result.skillWrapperClashes) console.log(`    ${file}`);
+  }
   if (components.length > 0) console.log(`  Optional components activated: ${components.join(", ")}`);
   console.log("  Existing files were never overwritten.");
   console.log("  Rerun with --with <component> any time to activate one later — already-placed files are left alone.");

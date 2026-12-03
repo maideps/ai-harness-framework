@@ -4246,6 +4246,14 @@ test("skills-sync: one wrapper per skill with its name and description, a body n
     assert.equal(existsSync(path.join(root, ".claude", "skills", "mine", "SKILL.md")), true);
     result = run(root, "skills-sync");
     assert.match(result.output, /\(0 changed\)/);
+
+    // A description already quoted in YAML is the text between its quotes, not quoted twice.
+    write(root, "skills/dq/SKILL.md", wrapperSkill("dq", '"Use when quoting: a \\"double\\" colon."'));
+    write(root, "skills/sq/SKILL.md", wrapperSkill("sq", "'Use when quoting: it''s single.'"));
+    assert.equal(run(root, "skills-sync").exit, 0);
+    const description = (name) => JSON.parse(frontmatterOf(readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8")).description);
+    assert.equal(description("dq"), 'Use when quoting: a "double" colon.');
+    assert.equal(description("sq"), "Use when quoting: it's single.");
   } finally {
     cleanup(root);
   }

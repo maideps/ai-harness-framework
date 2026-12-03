@@ -21,7 +21,7 @@ The meta-skill: how to add a capability pack to this harness.
    - A `## Workflow` section — numbered, concrete steps using real commands and file names.
    - A `## Quick Reference` checklist of the must-do items.
 3. Optionally add a `references/` subfolder for deep material and `examples/` for worked examples; reference them from the workflow.
-4. Run `npm run lint` — the runner validates every skill: SKILL.md exists, frontmatter present, name matches the folder, description present and containing the word `when`, `When to Use` present, and each shipped skill's AGENTS.md line matching its description.
+4. Run `npm run skills-sync`, which writes the skill's Claude Code wrapper in `.claude/skills/<name>/SKILL.md` (rerun it after changing a description). Then run `npm run lint` — the runner validates every skill: SKILL.md exists, frontmatter present, name matches the folder, description present and containing the word `when`, `When to Use` present, each shipped skill's AGENTS.md line matching its description, and a current wrapper for every skill.
 5. Keep the skill generic — no instance-specific content (no feature ids, dates, or machine paths from a specific project). Project-specific knowledge belongs in project skills, which adopters may add under `skills/`.
 
 ## Rules

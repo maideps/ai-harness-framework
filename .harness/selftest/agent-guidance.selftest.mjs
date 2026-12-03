@@ -29,6 +29,8 @@ test("the usage and tools guides describe Claude Code native skills and npm run 
     assert.match(text, /`\.claude\/skills\/<name>\/SKILL\.md`/, file);
     assert.match(text, /`npm run skill -- <name>`/, file);
   }
+  // Adding a skill without its wrapper fails lint, so the skill for adding one says to sync.
+  assert.match(read("skills/write-skill/SKILL.md"), /Run `npm run skills-sync`/);
 });
 
 test("adoption guide puts project-specific agent rules in docs/STANDARDS.md", () => {

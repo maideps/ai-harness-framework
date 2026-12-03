@@ -14,12 +14,22 @@ export function wrapperFile(name) {
   return `${WRAPPER_DIR}/${name}/SKILL.md`;
 }
 
-// The description from a skill's frontmatter, as `npm run skill` lists it.
+// The description from a skill's frontmatter, as `npm run skill` lists it. A quoted YAML scalar
+// is the text between its quotes, so a wrapper does not quote it a second time.
 export function skillDescription(root, name) {
   const text = readFileSync(path.join(root, "skills", name, "SKILL.md"), "utf8");
   const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   const description = frontmatter?.[1].match(/^description:\s*(.+)$/m);
-  return description ? description[1].trim() : "";
+  const value = description ? description[1].trim() : "";
+  if (/^".*"$/.test(value)) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value.slice(1, -1);
+    }
+  }
+  if (/^'.*'$/.test(value)) return value.slice(1, -1).replace(/''/g, "'");
+  return value;
 }
 
 // The description is a YAML double-quoted string (JSON's form), so a colon in it still parses.

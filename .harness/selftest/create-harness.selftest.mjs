@@ -528,6 +528,7 @@ test("create-harness: writes a Claude Code wrapper for every skill and never ove
     }
     assert.equal(result.skillWrappers.length, skills.length - 1);
     assert.ok(!result.skillWrappers.includes(".claude/skills/review/SKILL.md"));
+    assert.deepEqual(result.skillWrapperClashes, [".claude/skills/review/SKILL.md"]);
   } finally {
     cleanup(root);
   }
