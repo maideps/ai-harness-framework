@@ -1,6 +1,6 @@
 {
-  "state": "active",
-  "evidence": "",
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-03T21:16:28.977Z\",\"commit\":\"c1f2937\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1239,\"log\":\".harness/logs/feat-072/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":225296,\"log\":\".harness/logs/feat-072/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":538566,\"log\":\".harness/logs/feat-072/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-072.md\",\"reviewer\":\"subagent\"}}",
   "clarifications": [
     {
       "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
