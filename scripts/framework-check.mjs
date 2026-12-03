@@ -2589,21 +2589,30 @@ function printNext() {
 // and AGENTS.md says an agent never starts it.
 
 // What a session may do without asking; --permission-mode dontAsk denies everything else.
-// Pushing and opening the pull request happen inside npm run pr, so no git push or gh rule.
+// Pushing and opening the pull request happen inside npm run pr, so no git push or gh rule;
+// no git branch rule either, since it also deletes and moves branches.
 const RUN_PLAN_ALLOWED_TOOLS = [
-  "Read", "Edit", "Write", "Glob", "Grep", "Agent",
+  "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill",
   "Bash(npm run *)", "Bash(node scripts/framework-check.mjs *)", "Bash(./init.sh)",
-  ...["status", "diff", "log", "show", "add", "commit", "checkout -b", "switch -c", "branch", "rev-parse"].map((verb) => `Bash(git ${verb} *)`),
+  ...["status", "diff", "log", "show", "add", "commit", "checkout -b", "switch -c", "rev-parse"].map((verb) => `Bash(git ${verb} *)`),
 ];
 
+// Set in every session's environment: the allow-list lets a session run npm scripts, so this
+// is what stops one from starting a nested run-plan nobody approved.
+const RUN_PLAN_SESSION_ENV = "HARNESS_RUN_PLAN";
+
 function runPlanOptions(argv) {
-  const value = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
-  const max = value("--max");
-  const budget = value("--budget-usd");
-  if (!/^[1-9]\d*$/.test(max ?? "")) {
+  if (process.env[RUN_PLAN_SESSION_ENV]) fail("run-plan: refused inside a run-plan session: an agent never starts run-plan, only a person does");
+  const options = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    if (argv[i] !== "--max" && argv[i] !== "--budget-usd") fail(`run-plan: unknown argument ${argv[i]}; usage: run-plan --max <n> [--budget-usd <x>]`);
+    options[argv[i]] = argv[i + 1] ?? "";
+  }
+  const { "--max": max = "", "--budget-usd": budget } = options;
+  if (!/^[1-9]\d*$/.test(max)) {
     fail("run-plan: --max <n> is required, a positive whole number: every session spends tokens, and n is how many sessions you approve (an agent never starts run-plan)");
   }
-  if (budget !== undefined && !(Number(budget) > 0)) fail("run-plan: --budget-usd must be a positive number of dollars");
+  if (budget !== undefined && !(/^(\d+\.?\d*|\.\d+)$/.test(budget) && Number(budget) > 0)) fail("run-plan: --budget-usd must be a positive number of dollars");
   return { max: Number(max), budget };
 }
 
@@ -2618,29 +2627,31 @@ function runPlan(argv) {
     console.log(`Summary: ${sessions.length} session(s) run${ran ? `: ${ran}` : ""}`);
     process.exit(code);
   };
+  // What the last session left is checked before --max, so the last one is judged too.
   for (;;) {
-    if (sessions.length === max) stop(`${max} session(s) run, the --max you approved`, 0);
     const status = nextFeatureStatus();
     if (status.active) stop(nextStatusMessage(status), 1);
     if (!status.next) stop(nextStatusMessage(status), 0);
     const feature = status.next;
     if (feature.id === sessions.at(-1)?.id) stop(`${feature.id} is offered again: its session ended without finishing it (see ${sessions.at(-1).log})`, 1);
+    if (sessions.length === max) stop(`${max} session(s) run, the --max you approved`, 0);
     mkdirSync(".harness/logs/run-plan", { recursive: true });
     if (!existsSync(".harness/logs/.gitignore")) writeFileSync(".harness/logs/.gitignore", `*${EOL}`, "utf8");
     const started = Date.now();
     const log = `.harness/logs/run-plan/${feature.id}-${new Date(started).toISOString().replace(/[-:]|\.\d+/g, "")}.log`;
     const fd = openSync(log, "w");
+    // stream-json logs every tool call and permission denial, not only the final reply.
     const result = spawnSync(command, [
-      ...prefix, "-p", nextSessionPrompt(feature),
+      ...prefix, "-p", nextSessionPrompt(feature), "--output-format", "stream-json", "--verbose",
       "--permission-mode", "dontAsk", "--allowedTools", RUN_PLAN_ALLOWED_TOOLS.join(","),
       ...(budget ? ["--max-budget-usd", budget] : []),
-    ], { stdio: ["ignore", fd, fd] });
+    ], { stdio: ["ignore", fd, fd], env: { ...process.env, [RUN_PLAN_SESSION_ENV]: "1" } });
     closeSync(fd);
-    if (result.error?.code === "ENOENT") {
+    if (result.error) {
       rmSync(log, { force: true });
-      stop(`cannot start ${bin}: not found. Set CLAUDE_BIN to the Claude Code binary (on Windows, claude.exe: Node cannot start the npm claude.cmd shim)`, 1);
+      stop(`cannot start ${bin} (${result.error.code ?? result.error.message}). Set CLAUDE_BIN to the Claude Code binary (on Windows, claude.exe: Node cannot start the npm claude.cmd shim)`, 1);
     }
-    const exit = result.error ? 1 : (result.status ?? 1);
+    const exit = result.status ?? 1;
     sessions.push({ id: feature.id, exit, log });
     console.log(`${feature.id}: exit ${exit}, ${formatDuration(Date.now() - started)}, log ${log}`);
     if (exit !== 0) stop(`the session for ${feature.id} exited ${exit}: see ${log}`, 1);
