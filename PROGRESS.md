@@ -138,4 +138,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 118 — 2026-12-02 — feat-073: shape ranks related items by rare words and caps every list](progress/118-2026-12-02.md)
 - [Session 119 — 2026-12-02 — feat-069: measured and capped cost of starting a session](progress/119-2026-12-02.md)
 - [Session 120 — 2026-12-02 — feat-070: skill descriptions say when to use each skill](progress/120-2026-12-02.md)
+- [Session 121 — 2026-12-03 — feat-071: harness skills also appear as Claude Code native skills](progress/121-2026-12-03.md)
 <!-- END GENERATED PROGRESS -->
