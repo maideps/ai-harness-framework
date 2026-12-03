@@ -2,40 +2,40 @@
 
 ## Current Objective
 
-- Goal: Harness skills also appear as Claude Code native skills (feat-071).
-- Current status: feat-071 passing with bound evidence on 2bf8273, reviewed by a fresh subagent (5 findings: 4 fixed in 552b7ba, 1 accepted); opened with npm run pr (auto-merge), branched from origin/master. feat-072 is the last planned feature and is in progress in its own worktree.
-- Branch / commit: `feat/feat-071-native-skills`
+- Goal: Run the plan unattended, one fresh session per feature (feat-072).
+- Current status: feat-072 passing, with evidence bound to c1f2937. A fresh subagent reviewed it: 9 findings, 7 fixed in 661e1a7 and 2 accepted. origin/master (feat-070, feat-071, the README rewording) was merged in before the gate. The PR is opened with npm run pr (auto-merge). It was the last planned feature.
+- Branch / commit: `feat/feat-072-unattended-plan`
 
 ## Completed This Session
 
-- [x] `npm run skills-sync` writes `.claude/skills/<name>/SKILL.md` for every skill: name, description (YAML double-quoted), a body that loads it with `npm run skill -- <name>`; it prunes wrappers whose skill is gone.
-- [x] Lint fails on a missing, stale or extra wrapper, and on a hand-written entry with a skill's name (`lint:skill-wrappers` alone).
-- [x] create-harness writes the wrappers; harness-upgrade refreshes those for shipped skills, keeps the adopter's own entries, says when to run skills-sync.
-- [x] USAGE and TOOLS (both copies), write-skill, AGENTS.md mirrors, README, D-078; `.claude/skills/` declared instance.
+- [x] `npm run run-plan -- --max <n> [--budget-usd <x>]` (`make run-plan MAX= BUDGET=`) runs one headless Claude Code session per feature with `npm run next`'s prompt. The session runs `claude -p` with `--output-format stream-json --verbose`, `--permission-mode dontAsk` and a fixed allow-list, plus `--max-budget-usd` when a budget is given. `CLAUDE_BIN` overrides the binary.
+- [x] It writes one log per session to `.harness/logs/run-plan/` and prints one line per session, then why it stopped and a summary.
+- [x] It stops after n sessions, when no prompt is printed, on a non-zero exit, or when a feature is offered again or left active. The last two are checked before the n limit.
+- [x] It refuses: without a valid `--max`, with a bad budget or an unknown argument, while a feature is active, when the binary cannot start, and inside a run-plan session (`HARNESS_RUN_PLAN`).
+- [x] Docs: USAGE (both copies), AGENTS.md (the mirror list, and an Autonomy line saying an agent never starts it), a line under D-074, README, the quality document.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=feat-071 .harness/selftest/*.selftest.mjs` | PASS | 9 tests |
-| Full check | `npm run check -- --full` | PASS | on 9d6835a; e2e re-run after the matrix edit |
-| Feature gate | `npm run verify-feature -- feat-071` | PASS | Bound evidence on 2bf8273 |
+| Feature tests | `node --test --test-name-pattern=feat-072 .harness/selftest/framework-check.selftest.mjs` | PASS | 5 tests, stub agent binary |
+| Lint | `npm run lint` | PASS | on the merged tree, startup read under 9000 tokens |
+| Feature gate | `npm run verify-feature -- feat-072` | PASS | Bound evidence on c1f2937; 397 tests, 394 pass, 3 skipped; toolchain SKIPs as before |
 
 ## Files Changed
 
-- `scripts/skill-wrappers.mjs` (new), `scripts/framework-check.mjs`, `scripts/create-harness.mjs`, `scripts/harness-upgrade.mjs`, `scripts/adoption-matrix.mjs`
-- `.claude/skills/*/SKILL.md` (14 wrappers), `.harness/manifest.json`, `.harness/selftest/`, `.harness/reviews/feat-071.md`
-- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/TOOLS.md`, `templates/docs/TOOLS.md`, `skills/write-skill/SKILL.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
+- `scripts/framework-check.mjs`, `.harness/selftest/framework-check.selftest.mjs`, `.harness/reviews/feat-072.md`
+- `package.json`, `Makefile`, `docs/HARNESS.md`, `AGENTS.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- D-078: generated wrappers in `.claude/skills/` load skills through `npm run skill`; hand-written entries are never touched; lint enforces sync; upgrade handles only shipped skills.
+- D-074 gains a line: run-plan starts the fresh sessions for an agent that cannot. `--max` is required because each session spends tokens, and a person starting it approves that spend. No new D-number.
 
 ## Blockers / Risks
 
-- No test runs Claude Code itself: the wrappers appeared as available skills in this session, but a `/name` run calling `npm run skill` was not observed.
-- An upgrading adopter fails lint for each project skill until it runs `npm run skills-sync` (the upgrade report says so).
-- feat-072 also edits AGENTS.md, Makefile, DECISIONS.md and the framework-check self-tests: whichever merges second merges origin/master, takes the next free D-number and note number, and re-runs its gate.
+- No real Claude Code session has run under run-plan, since that spends tokens. Not yet confirmed against the real CLI: allow-list matching of bare commands, denied pipes, whether subagents inherit the list, and how readable the stream-json log is. The first real run should be `--max 1 --budget-usd <small>`, then reading the log for denials.
+- `git commit --amend` and `--no-verify` remain possible inside a session (accepted in review).
+- C: has about 300 MB free. Point TEMP/TMP at D: for the full check.
 
 ## Next Session Startup
 
@@ -45,4 +45,4 @@
 
 ## Recommended Next Step
 
-- Let the PR merge itself; then feat-072 (run the plan unattended) continues in its own worktree.
+- Let the PR merge itself. Every declared feature then passes; new work starts with `npm run shape -- "<idea>"`.
