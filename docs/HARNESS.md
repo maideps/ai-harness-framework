@@ -45,6 +45,7 @@
 | `make next` | `npm run next` |
 | `make context-cost` | `npm run context-cost` |
 | `make skill` | `npm run skill` |
+| `make skills-sync` | `npm run skills-sync` |
 | `make skill-usage` | `npm run skill-usage` |
 | `make sweep` | `npm run sweep` |
 | `make setup` | `npm run setup` |

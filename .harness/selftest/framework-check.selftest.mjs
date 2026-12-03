@@ -4209,6 +4209,110 @@ test("lint: every shipped skill says when to use it and AGENTS.md repeats each d
   assert.match(result.output, new RegExp(`AGENTS\\.md lists each shipped skill with its description \\(${shipped.length} skills\\)`));
 });
 
+// ---- feat-071 (D-078): harness skills also appear as Claude Code native skills ----
+
+const wrapperSkill = (name, description) => `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n\n## When to Use\n\n- x\n`;
+
+function frontmatterOf(text) {
+  const block = text.match(/^---\n([\s\S]*?)\n---\n/)[1];
+  return Object.fromEntries(block.split("\n").map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()]));
+}
+
+test("skills-sync: one wrapper per skill with its name and description, a body naming npm run skill -- <name>; extra wrappers go, hand-written entries stay (feat-071)", () => {
+  const root = fixture();
+  try {
+    // A colon in a description must survive YAML parsing, so it is written as a quoted string.
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed: the first skill."));
+    write(root, "skills/beta/SKILL.md", wrapperSkill("beta", "Use when beta is needed."));
+    write(root, ".claude/skills/mine/SKILL.md", "---\nname: mine\ndescription: my own Claude Code skill\n---\nMine.\n");
+    let result = run(root, "skills-sync");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /wrote \.claude\/skills\/alpha\/SKILL\.md/);
+    for (const [name, description] of [["alpha", "Use when alpha is needed: the first skill."], ["beta", "Use when beta is needed."]]) {
+      const text = readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
+      const fields = frontmatterOf(text);
+      assert.equal(fields.name, name);
+      assert.equal(JSON.parse(fields.description), description);
+      assert.ok(text.includes(`npm run skill -- ${name}`), text);
+    }
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", "mine", "SKILL.md"), "utf8"), "---\nname: mine\ndescription: my own Claude Code skill\n---\nMine.\n");
+
+    // A skill folder that goes takes its wrapper with it; the hand-written entry stays.
+    rmSync(path.join(root, "skills", "beta"), { recursive: true });
+    result = run(root, "skills-sync");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /removed \.claude\/skills\/beta\/SKILL\.md/);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "beta")), false);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "mine", "SKILL.md")), true);
+    result = run(root, "skills-sync");
+    assert.match(result.output, /\(0 changed\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: .claude/skills/ must match skills/ — a missing, stale or extra wrapper fails, naming the file; skills-sync makes it pass (feat-071)", () => {
+  const root = fixture();
+  try {
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed."));
+    let result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md is missing: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /match skills\/ \(1 skills\)/);
+
+    // A CRLF checkout of an unchanged wrapper is not stale.
+    const wrapper = path.join(root, ".claude", "skills", "alpha", "SKILL.md");
+    writeFileSync(wrapper, readFileSync(wrapper, "utf8").replace(/\n/g, "\r\n"));
+    assert.equal(run(root, "lint:skill-wrappers").exit, 0);
+
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed, reworded."));
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md is stale .*: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+
+    write(root, ".claude/skills/gone/SKILL.md", readFileSync(wrapper, "utf8").replace(/alpha/g, "gone"));
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/gone\/SKILL\.md is extra .*: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+    assert.equal(run(root, "lint:skill-wrappers").exit, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("skills-sync and lint never overwrite a hand-written .claude/skills entry that has a skill's name: they name it and fail (feat-071)", () => {
+  const root = fixture();
+  try {
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed."));
+    write(root, "skills/beta/SKILL.md", wrapperSkill("beta", "Use when beta is needed."));
+    const mine = "---\nname: alpha\ndescription: my own\n---\nMine.\n";
+    write(root, ".claude/skills/alpha/SKILL.md", mine);
+    let result = run(root, "skills-sync");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md was not written by npm run skills-sync but has the name of skills\/alpha: rename one of them/);
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", "alpha", "SKILL.md"), "utf8"), mine);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "beta", "SKILL.md")), true, "the other wrappers are still written");
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /was not written by npm run skills-sync/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: this repository's .claude/skills/ matches skills/ (feat-071)", () => {
+  const repo = path.resolve(path.dirname(RUNNER), "..");
+  const result = run(repo, "lint:skill-wrappers");
+  assert.equal(result.exit, 0, result.output);
+  const folders = readdirSync(path.join(repo, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith("."));
+  assert.match(result.output, new RegExp(`match skills/ \\(${folders.length} skills\\)`));
+});
+
 // ---- feat-061: new adopters ignore .env, so lanes copy it ----------------------
 
 test("templates/gitignore: ignores .env and .env.* but not .env.example, and lane-new copies .env (feat-061)", () => {

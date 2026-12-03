@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature shape clarify activate review evidence-check check-full skill-usage skill pr next context-cost backup-list backup-pin backup-unpin backup-restore
+.PHONY: check lint typecheck test build e2e quality check-arch verify-feature vcr session-start session-end clean-check hooks-install hooks-uninstall setup dev help lane-new lane-list lane-land lane-drop lane-suggest migrate-feature-state add-feature shape clarify activate review evidence-check check-full skill-usage skill skills-sync pr next context-cost backup-list backup-pin backup-unpin backup-restore
 
 # Every target delegates to the Node runner (scripts/framework-check.mjs) and is
 # mirrored 1:1 by an npm script, so `make check` ≡ `npm run check`.
@@ -184,6 +184,10 @@ context-cost:
 ## Usage: make skill NAME=<name>   (no NAME lists the skills)
 skill:
 	@node scripts/framework-check.mjs skill $(NAME)
+
+## Write .claude/skills/NAME/SKILL.md for every skill, so Claude Code offers it as /name (feat-071).
+skills-sync:
+	@node scripts/framework-check.mjs skills-sync
 
 ## How many sessions used each skill, and which were not used in the last DAYS days (default 30, feat-059).
 ## Usage: make skill-usage [DAYS=<n>]

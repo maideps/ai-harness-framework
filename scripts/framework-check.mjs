@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { renderHarnessDocs } from "./harness-docs.mjs";
 import { QUALITY_CONFIG, runQualityGates, validateQualityConfig } from "./quality-gates.mjs";
 import { skillNames, skillsUsedIn } from "./harness-report.mjs";
+import { applySkillWrappers, planSkillWrappers, skillDescription as skillDescriptionIn } from "./skill-wrappers.mjs";
 
 import {
   LAYERS,
@@ -584,10 +585,43 @@ function ensureAgentsListsSkillDescriptions() {
 const SKILL_LOG = ".harness/logs/skill-usage.jsonl";
 
 function skillDescription(name) {
-  const text = readText(path.join("skills", name, "SKILL.md"));
-  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const description = frontmatter?.[1].match(/^description:\s*(.+)$/m);
-  return description ? description[1].trim() : "";
+  return skillDescriptionIn(".", name);
+}
+
+// ---- Claude Code native skill wrappers (feat-071, D-078) ----
+// .claude/skills/<name>/SKILL.md for every skill under skills/, written by skills-sync (see
+// scripts/skill-wrappers.mjs). Lint fails while one is missing, stale or extra.
+
+const WRAPPER_PROBLEM = {
+  add: "is missing",
+  update: "is stale (its skill's name or description changed)",
+  remove: "is extra (no skill folder under skills/ has its name)",
+};
+
+function skillWrapperPlan() {
+  return planSkillWrappers(".", skillNames("."), { prune: true });
+}
+
+function clashMessage(item) {
+  return `${item.file} was not written by npm run skills-sync but has the name of skills/${item.name}: rename one of them`;
+}
+
+function ensureSkillWrappers() {
+  const plan = skillWrapperPlan();
+  if (plan.length > 0) {
+    fail(plan.map((item) => (item.action === "clash" ? clashMessage(item) : `${item.file} ${WRAPPER_PROBLEM[item.action]}: run npm run skills-sync`)).join("\n       "));
+  }
+  pass(`Claude Code skill wrappers in .claude/skills/ match skills/ (${skillNames(".").length} skills)`);
+}
+
+function syncSkillWrappers() {
+  const plan = skillWrapperPlan();
+  applySkillWrappers(".", plan);
+  const verbs = { add: "wrote", update: "updated", remove: "removed" };
+  for (const item of plan) if (item.action !== "clash") console.log(`  ${verbs[item.action]} ${item.file}`);
+  const clashes = plan.filter((item) => item.action === "clash");
+  if (clashes.length > 0) fail(clashes.map(clashMessage).join("\n       "));
+  pass(`Claude Code skill wrappers in .claude/skills/ match skills/ (${plan.length} changed)`);
 }
 
 function printSkillList(stream) {
@@ -4507,6 +4541,7 @@ function printHelp() {
   console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
   console.log("  context-cost     About how many tokens an agent reads to start a session, part by part; lint caps it at startupTokenBudget");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
+  console.log("  skills-sync      Write .claude/skills/<name>/SKILL.md for every skill, so Claude Code offers it as /name");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
   console.log("  progress-update  Regenerate the progress state and session index");
@@ -4552,6 +4587,7 @@ switch (mode) {
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
     ensureAgentsListsSkillDescriptions();
+    ensureSkillWrappers();
     ensureAutonomyPolicy();
     ensureReviewFiles();
     // Last: the brief it measures reads the progress log and the autonomy policy, whose own
@@ -4653,6 +4689,14 @@ switch (mode) {
   case "lint:skills": {
     ensureSkills();
     ensureAgentsListsSkillDescriptions();
+    break;
+  }
+  case "lint:skill-wrappers": {
+    ensureSkillWrappers();
+    break;
+  }
+  case "skills-sync": {
+    syncSkillWrappers();
     break;
   }
   case "brief": {

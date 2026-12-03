@@ -80,6 +80,8 @@ To measure Codex or Gemini CLI, run `node evals/run.mjs --agent codex` (or `gemi
 
 Reusable capability packs are documented in `skills/` (one `SKILL.md` per skill folder). Load the relevant skill when its "When to Use" conditions match; add project skills with the format described in the `write-skill` skill.
 
+**Claude Code native skills.** Claude Code offers the skills in `.claude/skills/<name>/SKILL.md` by their descriptions and runs them as `/name`. `npm run skills-sync` (`make skills-sync`) writes one there for every skill under `skills/`: the same name and description, and a body that tells Claude Code to load the skill with `npm run skill -- <name>`, so each load is still recorded and the skill's content stays in `skills/`. Edit the skill under `skills/`, then rerun `skills-sync`: `npm run lint` fails while a wrapper is missing, stale or left over from a removed skill, naming the file. A `.claude/skills` entry you write yourself, without the generated-by line, is never checked, changed or removed; one with the same name as a skill is reported instead of overwritten. Other agents keep loading skills through `AGENTS.md` (feat-071, D-078).
+
 ## Git Integration
 
 - Commit messages must follow the project convention: concise, descriptive, explaining WHY

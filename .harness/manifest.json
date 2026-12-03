@@ -80,6 +80,7 @@
     ".nvmrc",
     "package-lock.json",
     ".claude/settings.json",
+    ".claude/skills/",
     "docs/PRODUCT.md",
     "docs/ARCHITECTURE.md",
     "docs/OBSERVABILITY.md",
