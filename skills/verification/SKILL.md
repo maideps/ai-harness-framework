@@ -1,6 +1,6 @@
 ---
 name: verification
-description: Running the verification gates honestly and reading their output, not just exit codes.
+description: Use before every commit and before calling a feature done or opening its pull request, when you run npm run check or verify-feature: run the gates honestly and read their output, not just exit codes.
 ---
 # Verification
 

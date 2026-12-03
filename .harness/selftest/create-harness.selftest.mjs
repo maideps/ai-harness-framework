@@ -507,3 +507,29 @@ test("create-harness: places the autonomy policy with the safe default (feat-065
     cleanup(root);
   }
 });
+
+test("create-harness: writes a Claude Code wrapper for every skill and never overwrites an existing .claude/skills file (feat-071)", async () => {
+  const { wrapperText, skillDescription } = await import("../../scripts/skill-wrappers.mjs");
+  const root = fixture("skill-wrappers");
+  try {
+    const mine = "---\nname: review\ndescription: our own review\n---\nOurs.\n";
+    mkdirSync(path.join(root, ".claude", "skills", "review"), { recursive: true });
+    writeFileSync(path.join(root, ".claude", "skills", "review", "SKILL.md"), mine);
+    const result = adopt(root, { skipExisting: true });
+    const skills = readdirSync(path.join(root, "skills"));
+    assert.ok(skills.length > 0);
+    for (const name of skills) {
+      const file = path.join(root, ".claude", "skills", name, "SKILL.md");
+      if (name === "review") {
+        assert.equal(readFileSync(file, "utf8"), mine);
+        continue;
+      }
+      assert.equal(readFileSync(file, "utf8"), wrapperText(name, skillDescription(root, name)));
+    }
+    assert.equal(result.skillWrappers.length, skills.length - 1);
+    assert.ok(!result.skillWrappers.includes(".claude/skills/review/SKILL.md"));
+    assert.deepEqual(result.skillWrapperClashes, [".claude/skills/review/SKILL.md"]);
+  } finally {
+    cleanup(root);
+  }
+});

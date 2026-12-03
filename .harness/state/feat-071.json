@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-03T20:29:39.574Z\",\"commit\":\"2bf8273\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":2305,\"log\":\".harness/logs/feat-071/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":236253,\"log\":\".harness/logs/feat-071/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":620008,\"log\":\".harness/logs/feat-071/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-071.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
+      "answer": "A wrapper is a .claude/skills/<name>/SKILL.md that skills-sync wrote: its frontmatter holds the skill's name and its description (written as a YAML double-quoted string, so a colon in the description still parses), and its body carries a fixed generated-by line naming skills/<name>/SKILL.md and npm run skills-sync, then says to load the skill with npm run skill -- <name>. That line is how a wrapper is told apart from a skill the adopter wrote for Claude Code by hand, which is not a wrapper. Missing: a skill folder under skills/ (one with a SKILL.md, as npm run skill counts them) has no .claude/skills/<name>/SKILL.md. Stale: a wrapper whose text differs, line endings aside, from what skills-sync would write now. Extra: a wrapper whose skills/<name>/SKILL.md no longer exists. Shipped skills are the manifest's shippedSkills.",
+      "source": "scripts/harness-report.mjs"
+    },
+    {
+      "question": "Which inputs and edge cases does the behavior not cover (empty, missing, duplicate, very large, other platforms)?",
+      "answer": "No skills/ folder: no wrapper is required, and any wrapper left is extra. A .claude/skills entry without the generated-by line is never checked, rewritten or removed, by skills-sync, lint or harness-upgrade. If such a hand-written entry has the same name as a skill folder, nothing overwrites it: skills-sync and lint report the clash and say to rename one of them. A CRLF checkout of a wrapper is not stale (comparison ignores line endings); wrappers are written with LF, as .gitattributes asks. create-harness follows its never-overwrite rule: it adds missing wrappers and leaves any existing file alone. harness-upgrade writes or refreshes wrappers only for shipped skills; wrappers for the adopter's project skills come from npm run skills-sync, which the upgrade report names when one is missing or stale. A wrapper for a skill the harness stopped shipping is extra, and lint asks for skills-sync.",
+      "source": "scripts/create-harness.mjs"
+    },
+    {
+      "question": "What happens on each error case: what is reported, and what is left unchanged?",
+      "answer": "Lint fails with one line per problem: the wrapper file path and whether it is missing, stale or extra, and says to run npm run skills-sync; a name clash with a hand-written entry names that file and says to rename one. skills-sync writes every missing or stale wrapper and removes every extra one, prints each file it changed, and exits 1 after naming any clash it left untouched. harness-upgrade leaves a clashing hand-written entry as it is and lists it in its report; it never removes anything under .claude/skills/. skills/ itself is never written by any of them.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Which files and docs will the change touch, and which must stay untouched?",
+      "answer": "New: scripts/skill-wrappers.mjs (the wrapper text and the plan of what to write or remove, shared by framework-check, create-harness and harness-upgrade) and .claude/skills/<name>/SKILL.md for this repository's 14 skills. Changed: scripts/framework-check.mjs (skills-sync command, lint check, help), scripts/create-harness.mjs, scripts/harness-upgrade.mjs, package.json and Makefile (skills-sync mirror), docs/HARNESS.md (regenerated), AGENTS.md (mirror list only), .harness/manifest.json (.claude/skills/ as an instance surface, so arch-005 classifies the wrappers), selftests, docs/USAGE.md, docs/TOOLS.md and their templates, DECISIONS.md, README.md, docs/quality-document.md. Untouched: skills/*/SKILL.md, .claude/settings.json, AGENTS.md's skills list, codex.md and GEMINI.md.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "skills-sync output (name, description, body naming npm run skill -- <name>): runner test. Lint on missing, extra and stale wrappers and passing after skills-sync: runner test. create-harness placing wrappers: runner test. harness-upgrade refreshing a stale shipped wrapper and leaving an adopter's unrelated .claude/skills entry alone: runner test. Other agents unaffected: AGENTS.md keeps its skills list, already checked by lint (feat-070). Docs describing it: an agent-guidance test that USAGE.md, TOOLS.md and both templates name npm run skills-sync. That Claude Code actually lists and runs the wrappers as /name is not checked by any test; it follows Claude Code's documented .claude/skills/<name>/SKILL.md format.",
+      "source": ".harness/selftest/agent-guidance.selftest.mjs"
+    }
+  ]
+}

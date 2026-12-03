@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Creating focused commits — one logical operation per commit, with a message that explains why.
+description: Use when you are about to commit or split a change into commits: one logical operation per commit, with a message that explains why.
 ---
 # Commit
 

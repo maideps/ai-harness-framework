@@ -1229,3 +1229,38 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: the cost of starting a session is a number in the repository, and growing it past the budget is a visible decision instead of drift.
 - Negative: the estimate leaves out reads the startup steps also name: the project docs (docs/ARCHITECTURE.md, docs/PRODUCT.md, docs/STANDARDS.md, README; about 14.7k tokens in this repository), the files an entry file asks for besides AGENTS.md, the feature_list.json entries the brief points to, and the agent's own system prompt. It is a floor, not the whole bill, and growth in those docs does not trip the budget; the brief part depends on the branch and working tree, so the number moves a little between runs.
+
+### D-077: A skill's description says when to use it, and AGENTS.md repeats it
+
+**Date:** 2026-12-02
+**Status:** accepted
+**Context:** An agent decides whether to open a skill from its one-line description alone. Most shipped descriptions said what a skill does ("Running the verification gates honestly…") rather than when it is needed, and in sessions 105 to 111 the review, testing and verification skills were never loaded although their work was done. AGENTS.md's skills list carried a second, shorter wording of each skill, so the two could drift apart.
+**Decision:**
+- Every shipped skill's description starts with when it applies, in the words a task usually arrives in ("Use before every commit and before calling a feature done…, when you run npm run check…"), then says what the skill does.
+- Lint requires every skill's description, project skills included, to contain the word `when` (a whole word, any case). It is a cheap proxy for "says when", not proof of a good description; the write-skill skill and review judge the rest.
+- AGENTS.md's skills list repeats each shipped skill's description word for word (`- \`<name>\` — <description>`), and lint checks it for the manifest's `shippedSkills`: only the list under `## Skills` counts, each skill appears there once, and every name listed there must be a skill folder. Project skills an adopter adds are not required in the list.
+**Alternatives considered:**
+- Require the description to start with "Use when" — rejected: "Use before …" and "Use after …" say when as well, and a fixed prefix would push every description into one shape.
+- Generate AGENTS.md's list from the skills — rejected: AGENTS.md is hand-written CORE prose; a check keeps it readable and still prevents drift.
+- Check every skill in AGENTS.md, project skills included — rejected: an adopter's AGENTS.md is overwritten by harness-upgrade, so it cannot hold their project skills.
+**Consequences:**
+- Positive: `npm run skill`, the SKILL.md frontmatter and AGENTS.md show the same trigger for each skill, and a new skill cannot land with a description that never says when.
+- Negative: an adopter's own project skill whose description lacks `when` fails lint after upgrading, until its description is rewritten. Longer descriptions raised the measured startup read from about 7140 to about 7780 tokens (AGENTS.md and the skills list), still within this repository's 9000 budget.
+
+### D-078: Claude Code gets generated wrappers in .claude/skills/ that load skills through npm run skill
+
+**Date:** 2026-12-03
+**Status:** accepted
+**Context:** Claude Code offers the skills in `.claude/skills/<name>/SKILL.md` by their descriptions and lets a user run them as `/name`. The harness keeps its skills in `skills/` so every agent can load them with `npm run skill -- <name>`, which records each load for the session note (feat-060, D-070). Claude Code therefore reached the skills only through AGENTS.md's list.
+**Decision:**
+- `npm run skills-sync` writes a wrapper for every skill under `skills/`: frontmatter with the skill's name and its description (as a YAML double-quoted string, so a colon in a description still parses), a generated-by line, and a body that says to run `npm run skill -- <name>`. It removes wrappers whose skill folder is gone. The content stays in `skills/`, and a load from `/name` is recorded like any other.
+- A `.claude/skills` entry without the generated-by line is the adopter's own: skills-sync, lint and harness-upgrade never change or remove it. One that has a skill's name is reported (skills-sync and lint fail, naming it) rather than overwritten.
+- Lint fails while a wrapper is missing, stale (line endings aside) or extra, naming the file and `npm run skills-sync`.
+- `create-harness` writes the missing wrappers, keeping its never-overwrite rule. `harness-upgrade` writes or refreshes the wrappers for the manifest's `shippedSkills`, backing up what it replaces, and says to run skills-sync when anything else is out of date. `.claude/skills/` is an instance surface in the manifest.
+**Alternatives considered:**
+- Symlink or copy each `skills/<name>/` into `.claude/skills/` — rejected: a copy duplicates the content and drifts; a symlink needs privileges on Windows; and in both, Claude Code reads the skill without the load being recorded.
+- Move the skills into `.claude/skills/` — rejected: the other agents have no such folder, and `npm run skill` and AGENTS.md point at `skills/`.
+- Let harness-upgrade also prune and write project-skill wrappers — rejected: the upgrade changes only what the harness ships; the adopter's skills are its own to sync.
+**Consequences:**
+- Positive: in Claude Code each skill is offered by the same description AGENTS.md repeats, and can be run as `/name`, without a second copy of its content.
+- Negative: adding a skill or changing a description takes one more command, which lint enforces. Whether Claude Code then loads skills more often shows only in later session notes (`npm run skill-usage`). No test runs Claude Code itself; the wrappers follow its documented format.

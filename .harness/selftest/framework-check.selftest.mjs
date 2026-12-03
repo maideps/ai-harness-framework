@@ -4140,6 +4140,187 @@ test("lint: AGENTS.md must tell agents to load skills with npm run skill (feat-0
   }
 });
 
+// ---- feat-070 (D-077): skill descriptions say when to use each skill ------------
+
+test("lint: a skill description must contain the word when; one that has it passes (feat-070)", () => {
+  const root = fixture();
+  try {
+    const skill = (description) => `---\nname: alpha\ndescription: ${description}\n---\n# Alpha\n\n## When to Use\n\n- Always\n`;
+    write(root, "skills/alpha/SKILL.md", skill("Bootstrapping the harness in a new project."));
+    let result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /skill alpha description must say when to use the skill/);
+    // A whole word: "whenever" alone does not say when.
+    write(root, "skills/alpha/SKILL.md", skill("Whenever you like."));
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    write(root, "skills/alpha/SKILL.md", skill("Use when setting up the harness in a new project."));
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Skills validated \(1 skills\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: AGENTS.md must list each shipped skill with its description word for word; project skills may be left out (feat-070)", () => {
+  const root = fixture();
+  try {
+    const body = "\n---\n# S\n\n## When to Use\n\n- x\n";
+    write(root, "skills/alpha/SKILL.md", `---\nname: alpha\ndescription: Use when alpha is needed.${body}`);
+    write(root, "skills/local/SKILL.md", `---\nname: local\ndescription: Use when the project says so.${body}`);
+    write(root, ".harness/manifest.json", JSON.stringify({ shippedSkills: ["alpha"] }));
+    const good = "- `alpha` — Use when alpha is needed.";
+    write(root, "AGENTS.md", "# Agents\n\n## Skills\n\n- `alpha` — the alpha skill\n");
+    let result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list must have alpha once, repeating its description: - `alpha` — Use when alpha is needed\./);
+    // Only the list under ## Skills counts: the right line elsewhere does not hide a missing one.
+    write(root, "AGENTS.md", `# Agents\n\n${good}\n\n## Skills\n\nNone yet.\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list must repeat alpha's description/);
+    // A stale duplicate, and a line for a skill that no longer exists.
+    write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${good}\n- \`alpha\` — old wording\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /must have alpha once/);
+    write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${good}\n- \`gone\` — Use when gone.\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /AGENTS\.md skills list names gone, which is not a skill folder under skills\//);
+    write(root, "AGENTS.md", `# Agents\r\n\r\n## Skills\r\n\r\n${good}\r\n\r\n## Next\r\n\r\n- \`alpha\` — elsewhere, not checked\r\n`);
+    result = run(root, "lint:skills");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /AGENTS\.md lists each shipped skill with its description \(1 skills\)/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: every shipped skill says when to use it and AGENTS.md repeats each description (feat-070)", () => {
+  // An adopter's project skills count among the skills validated, not among the shipped ones.
+  const repo = path.resolve(path.dirname(RUNNER), "..");
+  const result = run(repo, "lint:skills");
+  assert.equal(result.exit, 0, result.output);
+  const folders = readdirSync(path.join(repo, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith("."));
+  const shipped = JSON.parse(readFileSync(path.join(repo, ".harness", "manifest.json"), "utf8")).shippedSkills;
+  assert.match(result.output, new RegExp(`Skills validated \\(${folders.length} skills\\)`));
+  assert.match(result.output, new RegExp(`AGENTS\\.md lists each shipped skill with its description \\(${shipped.length} skills\\)`));
+});
+
+// ---- feat-071 (D-078): harness skills also appear as Claude Code native skills ----
+
+const wrapperSkill = (name, description) => `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n\n## When to Use\n\n- x\n`;
+
+function frontmatterOf(text) {
+  const block = text.match(/^---\n([\s\S]*?)\n---\n/)[1];
+  return Object.fromEntries(block.split("\n").map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()]));
+}
+
+test("skills-sync: one wrapper per skill with its name and description, a body naming npm run skill -- <name>; extra wrappers go, hand-written entries stay (feat-071)", () => {
+  const root = fixture();
+  try {
+    // A colon in a description must survive YAML parsing, so it is written as a quoted string.
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed: the first skill."));
+    write(root, "skills/beta/SKILL.md", wrapperSkill("beta", "Use when beta is needed."));
+    write(root, ".claude/skills/mine/SKILL.md", "---\nname: mine\ndescription: my own Claude Code skill\n---\nMine.\n");
+    let result = run(root, "skills-sync");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /wrote \.claude\/skills\/alpha\/SKILL\.md/);
+    for (const [name, description] of [["alpha", "Use when alpha is needed: the first skill."], ["beta", "Use when beta is needed."]]) {
+      const text = readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
+      const fields = frontmatterOf(text);
+      assert.equal(fields.name, name);
+      assert.equal(JSON.parse(fields.description), description);
+      assert.ok(text.includes(`npm run skill -- ${name}`), text);
+    }
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", "mine", "SKILL.md"), "utf8"), "---\nname: mine\ndescription: my own Claude Code skill\n---\nMine.\n");
+
+    // A skill folder that goes takes its wrapper with it; the hand-written entry stays.
+    rmSync(path.join(root, "skills", "beta"), { recursive: true });
+    result = run(root, "skills-sync");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /removed \.claude\/skills\/beta\/SKILL\.md/);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "beta")), false);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "mine", "SKILL.md")), true);
+    result = run(root, "skills-sync");
+    assert.match(result.output, /\(0 changed\)/);
+
+    // A description already quoted in YAML is the text between its quotes, not quoted twice.
+    write(root, "skills/dq/SKILL.md", wrapperSkill("dq", '"Use when quoting: a \\"double\\" colon."'));
+    write(root, "skills/sq/SKILL.md", wrapperSkill("sq", "'Use when quoting: it''s single.'"));
+    assert.equal(run(root, "skills-sync").exit, 0);
+    const description = (name) => JSON.parse(frontmatterOf(readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8")).description);
+    assert.equal(description("dq"), 'Use when quoting: a "double" colon.');
+    assert.equal(description("sq"), "Use when quoting: it's single.");
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: .claude/skills/ must match skills/ — a missing, stale or extra wrapper fails, naming the file; skills-sync makes it pass (feat-071)", () => {
+  const root = fixture();
+  try {
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed."));
+    let result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md is missing: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /match skills\/ \(1 skills\)/);
+
+    // A CRLF checkout of an unchanged wrapper is not stale.
+    const wrapper = path.join(root, ".claude", "skills", "alpha", "SKILL.md");
+    writeFileSync(wrapper, readFileSync(wrapper, "utf8").replace(/\n/g, "\r\n"));
+    assert.equal(run(root, "lint:skill-wrappers").exit, 0);
+
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed, reworded."));
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md is stale .*: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+
+    write(root, ".claude/skills/gone/SKILL.md", readFileSync(wrapper, "utf8").replace(/alpha/g, "gone"));
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/gone\/SKILL\.md is extra .*: run npm run skills-sync/);
+    assert.equal(run(root, "skills-sync").exit, 0);
+    assert.equal(run(root, "lint:skill-wrappers").exit, 0);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("skills-sync and lint never overwrite a hand-written .claude/skills entry that has a skill's name: they name it and fail (feat-071)", () => {
+  const root = fixture();
+  try {
+    write(root, "skills/alpha/SKILL.md", wrapperSkill("alpha", "Use when alpha is needed."));
+    write(root, "skills/beta/SKILL.md", wrapperSkill("beta", "Use when beta is needed."));
+    const mine = "---\nname: alpha\ndescription: my own\n---\nMine.\n";
+    write(root, ".claude/skills/alpha/SKILL.md", mine);
+    let result = run(root, "skills-sync");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /\.claude\/skills\/alpha\/SKILL\.md was not written by npm run skills-sync but has the name of skills\/alpha: rename one of them/);
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", "alpha", "SKILL.md"), "utf8"), mine);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "beta", "SKILL.md")), true, "the other wrappers are still written");
+    result = run(root, "lint:skill-wrappers");
+    assert.equal(result.exit, 1);
+    assert.match(result.output, /was not written by npm run skills-sync/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: this repository's .claude/skills/ matches skills/ (feat-071)", () => {
+  const repo = path.resolve(path.dirname(RUNNER), "..");
+  const result = run(repo, "lint:skill-wrappers");
+  assert.equal(result.exit, 0, result.output);
+  const folders = readdirSync(path.join(repo, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith("."));
+  assert.match(result.output, new RegExp(`match skills/ \\(${folders.length} skills\\)`));
+});
+
 // ---- feat-061: new adopters ignore .env, so lanes copy it ----------------------
 
 test("templates/gitignore: ignores .env and .env.* but not .env.example, and lane-new copies .env (feat-061)", () => {

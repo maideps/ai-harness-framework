@@ -1,6 +1,6 @@
 ---
 name: session-handoff
-description: Ending a session durably — state files, traces, and a clean tree the next session can start from.
+description: Use when ending a session or running low on context: write the session note, update the state files and leave a clean tree the next session can start from.
 ---
 # Session Handoff
 

@@ -691,3 +691,55 @@ test("harness-upgrade: an optional component's files reach only targets that alr
     rmSync(parent, { recursive: true, force: true });
   }
 });
+
+test("harness-upgrade: refreshes a stale wrapper for a shipped skill and leaves the adopter's own .claude/skills entries alone (feat-071)", () => {
+  const root = tempDir();
+  try {
+    adopt(root);
+    const shipped = JSON.parse(harnessFile(".harness/manifest.json")).shippedSkills.filter((name) => existsSync(path.join(HARNESS_ROOT, "skills", name)));
+    const [first, second] = shipped;
+    const wrapper = (name) => path.join(root, ".claude", "skills", name, "SKILL.md");
+    const fresh = readFileSync(wrapper(first), "utf8");
+    const stale = fresh.replace(/^description: .*$/m, 'description: "an older description"');
+    writeFileSync(wrapper(first), stale);
+    rmSync(path.join(root, ".claude", "skills", second), { recursive: true });
+    const mine = "---\nname: mine\ndescription: our own Claude Code skill\n---\nOurs.\n";
+    write(root, ".claude/skills/mine/SKILL.md", mine);
+    // A project skill without a wrapper: the upgrade does not write it, it names skills-sync.
+    write(root, "skills/local/SKILL.md", "---\nname: local\ndescription: Use when local.\n---\n# Local\n\n## When to Use\n\n- x\n");
+
+    const dry = upgrade(root, { dryRun: true });
+    assert.deepEqual(dry.skillWrappers.written.sort(), [`.claude/skills/${first}/SKILL.md`, `.claude/skills/${second}/SKILL.md`].sort());
+    assert.equal(readFileSync(wrapper(first), "utf8"), stale, "a dry run writes nothing");
+
+    const report = upgrade(root);
+    assert.equal(readFileSync(wrapper(first), "utf8"), fresh);
+    assert.equal(existsSync(wrapper(second)), true);
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", "mine", "SKILL.md"), "utf8"), mine);
+    assert.equal(existsSync(path.join(root, ".claude", "skills", "local")), false);
+    assert.equal(report.skillsSyncNeeded, true);
+    assert.deepEqual(report.skillWrappers.clashes, []);
+
+    // The backup holds the stale wrapper, and the one the upgrade added as absent.
+    restoreBackup(root, report.backup.id);
+    assert.equal(readFileSync(wrapper(first), "utf8"), stale);
+    assert.equal(existsSync(wrapper(second)), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: a hand-written .claude/skills entry named like a shipped skill is kept and reported (feat-071)", () => {
+  const root = tempDir();
+  try {
+    adopt(root);
+    const [name] = JSON.parse(harnessFile(".harness/manifest.json")).shippedSkills;
+    const mine = `---\nname: ${name}\ndescription: ours\n---\nOurs.\n`;
+    write(root, `.claude/skills/${name}/SKILL.md`, mine);
+    const report = upgrade(root);
+    assert.deepEqual(report.skillWrappers.clashes, [`.claude/skills/${name}/SKILL.md`]);
+    assert.equal(readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8"), mine);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -103,7 +103,7 @@ Required checks (each with its npm mirror):
 - `make e2e` / `npm run e2e` — End-to-end tests (required for cross-component changes)
 - `make quality` / `npm run quality` — Opt-in metric gates from `.harness/quality.json` (coverage, mutation score, …); SKIP while disabled
 
-Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-feature` (`npm run verify-feature -- <id> [--skip-review]`), `shape` (`npm run shape -- "<idea>"`), `clarify` (`npm run clarify -- <id> [--record <file>]`), `activate` (`npm run activate -- <id>`), `review` (`npm run review -- <id>`), `evidence-check` (`-- --base <ref>`; CI runs it on pull requests), `verify-all`, `lane-new` (`-- <id>`), `lane-list`, `lane-land` (`-- <id>`), `lane-drop` (`-- <id>`), `lane-suggest`, `migrate-feature-state`, `add-feature` (`-- <id> <name>`), `vcr`, `harness-docs`, `create-harness`, `harness-upgrade`, `harness-audit`, `backup-list`, `backup-pin` (`-- <id>`), `backup-unpin` (`-- <id>`), `backup-restore` (`-- <id>`), `report`, `pr`, `next`, `run-plan` (`-- --max <n> [--budget-usd <x>]`; a person only), `context-cost`, `skill` (`-- <name>`), `skill-usage` (`-- --days <n>`), `sweep`, `session-start`, `session-end`, `clean-check`, `hooks-install`, `hooks-uninstall`, `setup`, `dev`, `help`.
+Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-feature` (`npm run verify-feature -- <id> [--skip-review]`), `shape` (`npm run shape -- "<idea>"`), `clarify` (`npm run clarify -- <id> [--record <file>]`), `activate` (`npm run activate -- <id>`), `review` (`npm run review -- <id>`), `evidence-check` (`-- --base <ref>`; CI runs it on pull requests), `verify-all`, `lane-new` (`-- <id>`), `lane-list`, `lane-land` (`-- <id>`), `lane-drop` (`-- <id>`), `lane-suggest`, `migrate-feature-state`, `add-feature` (`-- <id> <name>`), `vcr`, `harness-docs`, `create-harness`, `harness-upgrade`, `harness-audit`, `backup-list`, `backup-pin` (`-- <id>`), `backup-unpin` (`-- <id>`), `backup-restore` (`-- <id>`), `report`, `pr`, `next`, `run-plan` (`-- --max <n> [--budget-usd <x>]`; a person only), `context-cost`, `skill` (`-- <name>`), `skills-sync`, `skill-usage` (`-- --days <n>`), `sweep`, `session-start`, `session-end`, `clean-check`, `hooks-install`, `hooks-uninstall`, `setup`, `dev`, `help`.
 
 `make check` runs `check-full`: all layers in order (lint → check-arch → typecheck → test → build → e2e → optional verify-all → optional quality). When every file the branch changed (against its merge-base with the default branch, plus uncommitted and untracked files) is documentation — under `docs/`, or a `.md` file outside `skills/` and `templates/` — it runs only lint and reports the other layers as SKIP, not verified; `make check FULL=1` / `npm run check -- --full` runs them all. `verify-feature` and CI never scope (feat-056, D-066). the architecture rules run right after lint, so a rule violation fails the check before the slower layers start. The multi-repo layer reports SKIP when its markers are absent, and the quality layer while `.harness/quality.json` is disabled; other unconfigured layers also report SKIP and do not count as verified. A failing layer stops the chain. Both surfaces delegate to the same Node runner (`scripts/framework-check.mjs`); `npm run check` is the make-free entrypoint.
 
@@ -143,22 +143,22 @@ Other mirrors: `check-full` (every layer, never scoped), `check-arch`, `verify-f
 
 Skills are reusable capability packs in `skills/` — one folder per skill, each with a `SKILL.md` (frontmatter: name and description; sections: When to Use, Workflow, Quick Reference). Load the relevant skill when starting that kind of work, with `npm run skill -- <name>` (`npm run skill` alone lists them). It prints the skill's `SKILL.md` and records the load in a local log, so the session note's "Skills used" fills itself in; opening the file directly works but leaves no record. This is the same for every agent, since every agent that can run the harness can run a command:
 
-- `feature-cycle` — the one-feature-at-a-time loop
-- `shape` — when a human brings an idea no feature declares yet: interview them from the code and write a declaration they approve, before add-feature and clarify
-- `clarify` — before activating a feature, answer what its declaration leaves open (from the repository or the human) and record the answers
-- `verification` — running the gates honestly and reading their output
-- `session-handoff` — ending a session durably
-- `adopt` — bootstrapping the harness in a new project
-- `parallel-lanes` — an agent proposes a parallel-lane plan from independent features; a human approves every state-changing step
-- `release` — the final pass before reporting work done
-- `commit` — focused commits, one logical operation, message explains WHY
-- `review` — before the feature gate, a context that did not write the change reviews it from `npm run review -- <id>`; also the reviewer's checklist
-- `testing` — which tests go in which layer, acceptance tests from the declared behavior, a fast gate, judging test quality
-- `update-docs` — the docs-drift pass (same-commit rule)
-- `readme-review` — contrast README.md with the repository: a conventional structure, nothing more and nothing less than the app does
-- `write-skill` — authoring new skills (project skills may be added under `skills/`)
+- `feature-cycle` — Use when starting or picking up work on a feature from feature_list.json: activate it, implement, review, verify through the gate and record evidence, one feature at a time.
+- `shape` — Use when a human brings an idea that no feature declares yet: interview them from the code and turn it into a behavior and verification they approve, before add-feature and clarify.
+- `clarify` — Use before activating a feature, when its declaration leaves something open: answer each question from the repository or the human and record the answers in its state shard.
+- `verification` — Use before every commit and before calling a feature done or opening its pull request, when you run npm run check or verify-feature: run the gates honestly and read their output, not just exit codes.
+- `session-handoff` — Use when ending a session or running low on context: write the session note, update the state files and leave a clean tree the next session can start from.
+- `adopt` — Use when setting up the harness in a new or existing project, or re-syncing one after a harness upgrade: place templates per the manifest and declare product roots.
+- `parallel-lanes` — Use when more than one feature is planned and you wonder whether they can run at the same time: propose a parallel-lane plan and wait for a human to approve each state-changing step.
+- `release` — Use before reporting work done or tagging a release, when the change is finished: full verification, an evidence trail and a clean committed tree.
+- `commit` — Use when you are about to commit or split a change into commits: one logical operation per commit, with a message that explains why.
+- `review` — Use when a feature's code and docs are committed, before verify-feature, or when someone hands you npm run review output: a context that did not write the change reviews it; also the reviewer's checklist.
+- `testing` — Use when starting a feature or fixing a bug, before writing its code, or when the gate is slow or flaky: which tests go in which layer, acceptance tests from the declared behavior, judging test quality.
+- `update-docs` — Use when a change touches a command, file layout or workflow the docs describe: update the manifest, architecture and guides in the same commit.
+- `readme-review` — Use when a feature has passed the gate, or lint reports a README problem: contrast README.md with the repository so it says exactly what the app does now, nothing more, nothing less.
+- `write-skill` — Use when adding a skill or rewriting a skill's description: the SKILL.md format, how to write a description that says when to load it, and how lint validates it.
 
-Skill structure is validated by the lint layer; see the `write-skill` skill for the format.
+Project skills may be added under `skills/` and need not appear in this list. The lint layer validates every skill's structure and that its description says when to use it, and checks that this list repeats each shipped skill's description; see the `write-skill` skill for the format.
 
 ## End of Session
 

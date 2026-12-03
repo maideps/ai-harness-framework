@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 
 import { HARNESS_ROOT, optionalComponentFor } from "./create-harness.mjs";
 import { createBackup } from "./harness-backup.mjs";
+import { skillNames } from "./harness-report.mjs";
+import { applySkillWrappers, planSkillWrappers } from "./skill-wrappers.mjs";
 
 // Surfaces that ship as-is and must not be edited by adopters — the only
 // surfaces an upgrade overwrites. Everything else is adopter-owned (D-010).
@@ -427,6 +429,11 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   const editsPackageJson = applyScripts && checkFull?.kind === "apply";
   // The files the upgrade creates go into the backup as absent ones, so a restore removes
   // them (#111).
+  // Claude Code wrappers for the shipped skills follow the harness (feat-071). The adopter's own
+  // .claude/skills entries, and wrappers for its project skills, are never touched here.
+  const shippedNames = skills.map((surface) => surface.slice("skills/".length, -1));
+  const wrapperPlan = planSkillWrappers(root, shippedNames, { source: HARNESS_ROOT });
+  const wrapperWrites = wrapperPlan.filter((item) => item.action !== "clash");
   const toCreate = createMissingInstanceFiles(root, adopterManifest, { dryRun: true });
   for (const folder of GITKEEP_FOLDERS) {
     if (ensureGitkeep(root, folder, { dryRun: true })) toCreate.push(`.harness/${folder}/.gitkeep`);
@@ -437,7 +444,7 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
         root,
         [...MUST_NOT_EDIT_SURFACES, ...skills, "templates/", ".harness/manifest.json"],
         HARNESS_ROOT,
-        [...report.migrated.map(({ from }) => from), ...(editsPackageJson ? ["package.json"] : []), ...toCreate],
+        [...report.migrated.map(({ from }) => from), ...(editsPackageJson ? ["package.json"] : []), ...toCreate, ...wrapperWrites.map((item) => item.file)],
       );
   if (!dryRun) {
     migrateLegacySelfTests(root, report.migrated);
@@ -447,14 +454,23 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
       mkdirSync(path.dirname(item.dest), { recursive: true });
       copyFileSync(item.src, item.dest);
     }
+    applySkillWrappers(root, wrapperWrites);
   }
+  report.skillWrappers = {
+    written: wrapperWrites.map((item) => item.file),
+    clashes: wrapperPlan.filter((item) => item.action === "clash").map((item) => item.file),
+  };
+  // Anything else out of sync (a project skill's wrapper, one for a skill no longer shipped) is
+  // the adopter's to regenerate with skills-sync.
+  report.skillsSyncNeeded = planSkillWrappers(root, skillNames(root), { prune: true })
+    .some((item) => item.action !== "clash" && !shippedNames.includes(item.name));
   if (upgradeManifest(root, { dryRun })) report.overwritten.push(".harness/manifest.json classification (tests/ added to productRoots)");
   report.created = createMissingInstanceFiles(root, adopterManifest, { dryRun });
   for (const folder of GITKEEP_FOLDERS) {
     if (ensureGitkeep(root, folder, { dryRun })) report.created.push(`.harness/${folder}/.gitkeep`);
   }
   report.preserved.push(
-    `Makefile, package.json, init.sh, .harness/manifest.json project productRoots, .harness/arch-rules.json, project skills in skills/, docs/, README.md, the customisable templates (${keptTemplates.join(", ")}), all INSTANCE state`,
+    `Makefile, package.json, init.sh, .harness/manifest.json project productRoots, .harness/arch-rules.json, project skills in skills/, your own .claude/skills entries, docs/, README.md, the customisable templates (${keptTemplates.join(", ")}), all INSTANCE state`,
   );
   report.checkFull = checkFull ? { ...checkFull, applied: false } : null;
   if (editsPackageJson && !dryRun) {
@@ -531,6 +547,17 @@ function main() {
       console.log("    Claude Code permission rules are new (they replace an empty {}): review the deny");
       console.log("      list before committing; docs/TOOLS.md explains each rule.");
     }
+  }
+  if (report.skillWrappers.written.length > 0) {
+    console.log(dryRun ? "  Would write Claude Code wrappers for shipped skills:" : "  Wrote Claude Code wrappers for shipped skills:");
+    for (const file of report.skillWrappers.written) console.log(`    ${file}`);
+  }
+  if (report.skillWrappers.clashes.length > 0) {
+    console.log("  Kept, not written by npm run skills-sync but named like a shipped skill (rename yours so Claude Code finds the skill):");
+    for (const file of report.skillWrappers.clashes) console.log(`    ${file}`);
+  }
+  if (report.skillsSyncNeeded) {
+    console.log("  Claude Code wrappers for your project skills are missing or out of date: run npm run skills-sync");
   }
   console.log("  Never overwritten (adopter-owned):");
   for (const surface of report.preserved) console.log(`    ${surface}`);

@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Testing the product inside the harness — which tests go in which layer, acceptance tests from each feature's declared behavior, keeping the gate fast, and judging test quality.
+description: Use when starting a feature or fixing a bug, before writing its code, or when the gate is slow or flaky: which tests go in which layer, acceptance tests from the declared behavior, judging test quality.
 ---
 # Testing
 

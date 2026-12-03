@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { renderHarnessDocs } from "./harness-docs.mjs";
 import { QUALITY_CONFIG, runQualityGates, validateQualityConfig } from "./quality-gates.mjs";
 import { skillNames, skillsUsedIn } from "./harness-report.mjs";
+import { applySkillWrappers, planSkillWrappers, skillDescription as skillDescriptionIn } from "./skill-wrappers.mjs";
 
 import {
   LAYERS,
@@ -544,6 +545,37 @@ function ensureAgentsLoadSkillsByCommand() {
   pass("AGENTS.md tells agents to load skills with npm run skill");
 }
 
+// AGENTS.md's skills list repeats each shipped skill's description word for word, so an agent
+// reading only AGENTS.md sees the same "when" as `npm run skill` prints (feat-070, D-077).
+// Only the list under "## Skills" counts. Project skills an adopter adds are not required in it,
+// but every line it has must name an existing skill and repeat that skill's description.
+function ensureAgentsListsSkillDescriptions() {
+  if (!existsSync("AGENTS.md") || !existsSync("skills") || !existsSync(".harness/manifest.json")) return;
+  const shipped = readJson(".harness/manifest.json").shippedSkills;
+  if (!Array.isArray(shipped)) return;
+  const section = readText("AGENTS.md").split(/\r?\n## /).find((part) => part.startsWith("Skills\n") || part.startsWith("Skills\r\n")) ?? "";
+  const listed = new Map();
+  for (const line of section.split(/\r?\n/)) {
+    const match = line.match(/^- `([^`]+)` — /);
+    if (match) listed.set(match[1], [...(listed.get(match[1]) ?? []), line]);
+  }
+  const problems = [];
+  for (const [name, lines] of listed) {
+    if (!existsSync(path.join("skills", name, "SKILL.md"))) {
+      problems.push(`AGENTS.md skills list names ${name}, which is not a skill folder under skills/`);
+      continue;
+    }
+    const expected = `- \`${name}\` — ${skillDescription(name)}`;
+    if (lines.length > 1 || lines[0] !== expected) problems.push(`AGENTS.md skills list must have ${name} once, repeating its description: ${expected}`);
+  }
+  for (const name of shipped) {
+    if (!existsSync(path.join("skills", name, "SKILL.md")) || listed.has(name)) continue;
+    problems.push(`AGENTS.md skills list must repeat ${name}'s description: - \`${name}\` — ${skillDescription(name)}`);
+  }
+  if (problems.length > 0) fail(problems.join("\n       "));
+  pass(`AGENTS.md lists each shipped skill with its description (${shipped.length} skills)`);
+}
+
 // ---- Skills load through a harness command that records each use (feat-060, D-070) ----
 // Running a shell command is the one behavior every agent the harness supports shares, so
 // `npm run skill -- <name>` is how a skill is loaded: it prints SKILL.md unchanged and appends a
@@ -553,10 +585,43 @@ function ensureAgentsLoadSkillsByCommand() {
 const SKILL_LOG = ".harness/logs/skill-usage.jsonl";
 
 function skillDescription(name) {
-  const text = readText(path.join("skills", name, "SKILL.md"));
-  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const description = frontmatter?.[1].match(/^description:\s*(.+)$/m);
-  return description ? description[1].trim() : "";
+  return skillDescriptionIn(".", name);
+}
+
+// ---- Claude Code native skill wrappers (feat-071, D-078) ----
+// .claude/skills/<name>/SKILL.md for every skill under skills/, written by skills-sync (see
+// scripts/skill-wrappers.mjs). Lint fails while one is missing, stale or extra.
+
+const WRAPPER_PROBLEM = {
+  add: "is missing",
+  update: "is stale (its skill's name or description changed)",
+  remove: "is extra (no skill folder under skills/ has its name)",
+};
+
+function skillWrapperPlan() {
+  return planSkillWrappers(".", skillNames("."), { prune: true });
+}
+
+function clashMessage(item) {
+  return `${item.file} was not written by npm run skills-sync but has the name of skills/${item.name}: rename one of them`;
+}
+
+function ensureSkillWrappers() {
+  const plan = skillWrapperPlan();
+  if (plan.length > 0) {
+    fail(plan.map((item) => (item.action === "clash" ? clashMessage(item) : `${item.file} ${WRAPPER_PROBLEM[item.action]}: run npm run skills-sync`)).join("\n       "));
+  }
+  pass(`Claude Code skill wrappers in .claude/skills/ match skills/ (${skillNames(".").length} skills)`);
+}
+
+function syncSkillWrappers() {
+  const plan = skillWrapperPlan();
+  applySkillWrappers(".", plan);
+  const verbs = { add: "wrote", update: "updated", remove: "removed" };
+  for (const item of plan) if (item.action !== "clash") console.log(`  ${verbs[item.action]} ${item.file}`);
+  const clashes = plan.filter((item) => item.action === "clash");
+  if (clashes.length > 0) fail(clashes.map(clashMessage).join("\n       "));
+  pass(`Claude Code skill wrappers in .claude/skills/ match skills/ (${plan.length} changed)`);
 }
 
 function printSkillList(stream) {
@@ -844,6 +909,11 @@ function ensureSkills() {
     const descriptionMatch = frontmatter[1].match(/^description:\s*(.+)$/m);
     if (!descriptionMatch || !descriptionMatch[1].trim()) {
       fail(`skill ${dir.name} frontmatter is missing a description`);
+    }
+    // An agent opens a skill only when its one-line description matches the task in front of
+    // it, so the description says when the skill is needed (feat-070, D-077).
+    if (!/\bwhen\b/i.test(descriptionMatch[1])) {
+      fail(`skill ${dir.name} description must say when to use the skill (contain the word "when"), e.g. "Use when ...": see the write-skill skill`);
     }
     if (!/^## When to Use/m.test(contents)) {
       fail(`skill ${dir.name} SKILL.md is missing a "## When to Use" section`);
@@ -4537,6 +4607,7 @@ function printHelp() {
   console.log("  run-plan MAX=<n> [BUDGET=<usd>]  For a person: run up to n headless Claude Code sessions, one per feature, with next's prompt (spends tokens)");
   console.log("  context-cost     About how many tokens an agent reads to start a session, part by part; lint caps it at startupTokenBudget");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
+  console.log("  skills-sync      Write .claude/skills/<name>/SKILL.md for every skill, so Claude Code offers it as /name");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
   console.log("  progress-update  Regenerate the progress state and session index");
@@ -4581,6 +4652,8 @@ switch (mode) {
     ensureCiRunsEvidenceCheck();
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
+    ensureAgentsListsSkillDescriptions();
+    ensureSkillWrappers();
     ensureAutonomyPolicy();
     ensureReviewFiles();
     // Last: the brief it measures reads the progress log and the autonomy policy, whose own
@@ -4681,6 +4754,19 @@ switch (mode) {
   }
   case "lint:agents-skill-command": {
     ensureAgentsLoadSkillsByCommand();
+    break;
+  }
+  case "lint:skills": {
+    ensureSkills();
+    ensureAgentsListsSkillDescriptions();
+    break;
+  }
+  case "lint:skill-wrappers": {
+    ensureSkillWrappers();
+    break;
+  }
+  case "skills-sync": {
+    syncSkillWrappers();
     break;
   }
   case "brief": {
