@@ -1,6 +1,6 @@
 ---
 name: shape
-description: When a human brings an idea that no feature declares yet, interview them from the code and turn it into a behavior and verification they approve, before add-feature and clarify.
+description: Use when a human brings an idea that no feature declares yet: interview them from the code and turn it into a behavior and verification they approve, before add-feature and clarify.
 ---
 # Shape
 

@@ -1,6 +1,6 @@
 ---
 name: review
-description: Before the feature gate, have the change reviewed by a context that did not write it (a fresh session, a subagent, or a person), from the brief npm run review prints; also the reviewer's checklist.
+description: Use when a feature's code and docs are committed, before verify-feature, or when someone hands you npm run review output: a context that did not write the change reviews it; also the reviewer's checklist.
 ---
 # Review
 

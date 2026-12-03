@@ -1,6 +1,6 @@
 ---
 name: adopt
-description: Bootstrapping the harness in a new project — placing templates per the manifest mapping and declaring product roots.
+description: Use when setting up the harness in a new or existing project, or re-syncing one after a harness upgrade: place templates per the manifest and declare product roots.
 ---
 # Adopt
 

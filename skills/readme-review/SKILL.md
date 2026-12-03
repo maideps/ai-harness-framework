@@ -1,6 +1,6 @@
 ---
 name: readme-review
-description: Contrast README.md with the repository so it says exactly what the app does now, in a conventional structure — nothing more, nothing less.
+description: Use when a feature has passed the gate, or lint reports a README problem: contrast README.md with the repository so it says exactly what the app does now, nothing more, nothing less.
 ---
 # README Review
 

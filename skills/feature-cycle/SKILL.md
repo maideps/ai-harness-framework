@@ -1,6 +1,6 @@
 ---
 name: feature-cycle
-description: The one-feature-at-a-time loop — activate, implement, verify through the gate, record evidence.
+description: Use when starting or picking up work on a feature from feature_list.json: activate it, implement, review, verify through the gate and record evidence, one feature at a time.
 ---
 # Feature Cycle
 
