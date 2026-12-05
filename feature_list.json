@@ -1946,6 +1946,32 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-075",
+      "name": "Faster verification gate: parallel framework-check self-tests, adoption matrix only for adoption changes",
+      "behavior": "npm run test finishes faster because the framework-check self-tests no longer run in one serial file: .harness/selftest/framework-check.selftest.mjs is split into several .harness/selftest/framework-check*.selftest.mjs files grouped by area, and the helpers they share live in .harness/selftest/framework-check-helpers.mjs, which node --test does not run as a test file. Every one of the 254 tests that existed before still exists under the same name. framework-check.selftest.mjs keeps its name, so harness-upgrade overwrites an adopter's old copy and adds the new files and the helper module, and selftest --full passes in an adopter. In the framework repository, npm run e2e runs the adoption matrix only when the branch changes an adoption file (scripts/create-harness.mjs, scripts/harness-upgrade.mjs, scripts/adoption-matrix.mjs, scripts/stack-detect.mjs, .harness/manifest.json, or anything under templates/), counting its diff from the merge-base with the default branch plus uncommitted and untracked files, as npm run check does. Otherwise it prints a [SKIP] line naming the reason and how to force the matrix, and exits 0. It always runs the matrix with npm run e2e -- --full, under npm run check -- --full (make check FULL=1) or HARNESS_CHECK_FULL=1, when the CI environment variable is set, and when no default-branch base is found. verify-feature scopes the matrix the same way: it sets HARNESS_CHECK_FULL=gate for its layers, which keeps every other layer unscoped, and its evidence shows the SKIP in Layer 3. An adopter's e2e is unchanged.",
+      "verification": "New runner tests against fixture repositories with a stub adoption matrix: an adoption file changed (committed, uncommitted or untracked) runs the matrix; only other files changed prints the SKIP with its reason; --full, HARNESS_CHECK_FULL=1, CI=true, no default-branch base and npm run check -- --full each run it; HARNESS_CHECK_FULL=gate scopes it while npm run check still runs the full chain. A count of test names before and after the split shows the same 254 framework-check tests. npm run e2e -- --full passes, its selftest cell proving the split files and helper module run from an adopter's layout. Layer 2 and Layer 3 times measured before and after, recorded in the session note.",
+      "dependencies": [
+        "feat-056"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
