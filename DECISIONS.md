@@ -1264,3 +1264,20 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: in Claude Code each skill is offered by the same description AGENTS.md repeats, and can be run as `/name`, without a second copy of its content.
 - Negative: adding a skill or changing a description takes one more command, which lint enforces. Whether Claude Code then loads skills more often shows only in later session notes (`npm run skill-usage`). No test runs Claude Code itself; the wrappers follow its documented format.
+
+### D-079: harness-upgrade keeps adopter-classified files and, when asked, adds the missing commands; npm run pr describes its own branch
+
+**Date:** 2026-12-04
+**Status:** accepted
+**Context:** The first upgrade of a real, active adopter (ai-agentops, last upgraded before feat-054) found three defects that no test had caught. The upgrade replaced the manifest's `instance` list with the framework's, which dropped `SECURITY.md`, a file the adopter had added there, so `check-arch` failed on an unclassified tracked file. It printed ten npm scripts and eleven make targets for the adopter to paste by hand, because `package.json` and the `Makefile` are adopter-owned (D-010, feat-019). And `npm run pr` titled the pull request after the latest session note, an unrelated live run that the upgrade branch never touched. A usage audit of the adopters' transcripts the same day found that none had upgraded since 2026-11-18.
+**Decision:**
+- The `instance` list stays the framework's. An adopter entry the framework's manifest does not classify (core, instance or a template target) and that exists in the adopter moves to `productRoots`, which upgrades never touch, and the report names it. An entry whose path is gone is dropped, as before.
+- `--apply-scripts`, which already moved a shipped `check` chain to `check-full` (D-071), also adds every missing harness npm script and make target: new names only, after the adopter's own, the targets appended with their help lines and added to the first `.PHONY` line, line endings kept, both files backed up first, `--dry-run` reporting what it would add. A `package.json` that a parse-and-print round trip would reformat is not edited, and the scripts are printed as before. Without the flag the upgrade still only prints them, and now says the flag adds them.
+- `npm run pr` uses the latest session note only when the branch added or changed it since its merge-base with the default branch. Otherwise the title is the branch's oldest non-merge commit subject and the body lists every non-merge commit subject, oldest first. Without a merge-base it uses the last commit, as before.
+**Alternatives considered:**
+- Keep adopter entries inside `instance` (a union) — rejected: `instance` is a framework key, and an entry the framework later reclassifies would then sit in two lists.
+- Add the missing commands on every upgrade, without the flag — rejected: D-010 promises that an upgrade leaves adopter-owned files alone unless asked. The flag already exists for the one edit it made, so asking costs a single word.
+- Have `npm run pr` refuse when the branch has no session note — rejected: branches that are not features (an upgrade, a docs fix) have no note, and the commits describe them well enough.
+**Consequences:**
+- Positive: an upgrade is one command plus a review of the diff, not a paste exercise, and a file an adopter classified stays classified. Pull requests opened outside the feature cycle get a title that names their change.
+- Negative: an added script or target follows the framework's version even where the adopter would have customised it, which the adopter does afterwards like any other edit. A `package.json` with unusual formatting still needs the paste.

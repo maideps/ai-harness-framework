@@ -563,11 +563,14 @@ test("harness-upgrade --apply-scripts: moves a shipped chain to check-full, keep
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /moved your check chain to check-full/);
     const after = readFileSync(path.join(root, "package.json"), "utf8");
-    assert.equal(
+    // Since feat-074 --apply-scripts also adds the missing harness commands after the adopter's
+    // own, so the check line is not the only change: the original keys, their order and the
+    // four-space indentation are what must survive.
+    assert.ok(
+      after.startsWith(`{\n    "name": "adopter",\n    "scripts": {\n        "build": "tsc",\n        "check": "node scripts/framework-check.mjs check",\n        "check-full": ${JSON.stringify(SHIPPED)},\n        "zeta": "z",\n`),
       after,
-      text.replace(`        "check": ${JSON.stringify(SHIPPED)},\n`, `        "check": "node scripts/framework-check.mjs check",\n        "check-full": ${JSON.stringify(SHIPPED)},\n`),
-      "only the check line changed; indentation, order and other keys are kept",
     );
+    assert.ok(after.endsWith(`    },\n    "private": true\n}\n`), after);
     const backups = readdirSync(path.join(root, ".harness", "backups"));
     assert.equal(backups.length, 1);
     const saved = gunzipSync(readFileSync(path.join(root, ".harness", "backups", backups[0], "files", "package.json.gz"))).toString("utf8");
@@ -583,7 +586,10 @@ test("harness-upgrade: a customised check is never edited; the two lines are pri
   try {
     const result = runUpgrade(root, "--apply-scripts");
     assert.equal(result.exit, 0, result.output);
-    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), text);
+    // The added harness commands (feat-074) never include check-full while this migration applies.
+    const scripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts;
+    assert.equal(scripts.check, "npm run lint && npm run test && pytest");
+    assert.ok(!("check-full" in scripts), "check-full is left to the adopter");
     assert.match(result.output, /Your check is customised/);
     assert.match(result.output, /"check": "node scripts\/framework-check\.mjs check",/);
     assert.match(result.output, /"check-full": "npm run lint && npm run test && pytest",/);
@@ -607,9 +613,10 @@ test("harness-upgrade: without --apply-scripts or with --dry-run nothing is writ
     assert.match(readFileSync(path.join(root, "package.json"), "utf8"), /"check-full": /);
     assert.match(
       readFileSync(path.join(root, "package.json"), "utf8"),
-      /"check": "node scripts\/framework-check\.mjs check",\n {4}"check-full": "[^"]*quality"\n {2}\}/,
-      "check gains a comma; check-full, now the last key, keeps none",
+      /"check": "node scripts\/framework-check\.mjs check",\n {4}"check-full": "[^"]*quality",\n/,
+      "check gains a comma; check-full keeps one, since the commands --apply-scripts adds follow it (feat-074)",
     );
+    assert.doesNotThrow(() => JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -617,7 +624,10 @@ test("harness-upgrade: without --apply-scripts or with --dry-run nothing is writ
   root = scriptsAdopter(done);
   try {
     assert.equal(upgrade(root, { applyScripts: true }).checkFull, null);
-    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), done);
+    // The other missing commands are added (feat-074); check and check-full stay as they were.
+    const scripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts;
+    assert.equal(scripts.check, "node scripts/framework-check.mjs check");
+    assert.equal(scripts["check-full"], SHIPPED);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -739,6 +749,113 @@ test("harness-upgrade: a hand-written .claude/skills entry named like a shipped 
     const report = upgrade(root);
     assert.deepEqual(report.skillWrappers.clashes, [`.claude/skills/${name}/SKILL.md`]);
     assert.equal(readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8"), mine);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---- feat-074 (D-079): fixes found by upgrading a real adopter --------------------------
+
+test("harness-upgrade: an instance entry the framework does not classify moves to productRoots; a missing one is dropped (feat-074)", () => {
+  const root = adopter();
+  const manifestPath = path.join(root, ".harness/manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.instance = ["README.md", "SECURITY.md", "GONE.md"];
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  write(root, "SECURITY.md", "# Our security policy\n");
+  try {
+    const report = upgrade(root);
+    const ours = JSON.parse(harnessFile(".harness/manifest.json"));
+    const theirs = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.deepEqual(theirs.instance, ours.instance, "the instance list is still the framework's");
+    assert.deepEqual(theirs.productRoots, ["app/", "web/", "tests/", "SECURITY.md"]);
+    assert.deepEqual(report.keptInProductRoots, ["SECURITY.md"]);
+    // A second upgrade finds it in productRoots already and moves nothing.
+    assert.deepEqual(upgrade(root).keptInProductRoots, []);
+    assert.deepEqual(JSON.parse(readFileSync(manifestPath, "utf8")).productRoots, ["app/", "web/", "tests/", "SECURITY.md"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  const cliRoot = adopter();
+  const cliManifest = JSON.parse(readFileSync(path.join(cliRoot, ".harness/manifest.json"), "utf8"));
+  cliManifest.instance = ["SECURITY.md"];
+  writeFileSync(path.join(cliRoot, ".harness/manifest.json"), JSON.stringify(cliManifest));
+  write(cliRoot, "SECURITY.md", "# Ours\n");
+  try {
+    const result = runUpgrade(cliRoot);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Moved to productRoots[^\n]*\n {4}SECURITY\.md/);
+  } finally {
+    rmSync(cliRoot, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade --apply-scripts: adds the missing harness commands and make targets, keeps CRLF and backs both up (feat-074)", () => {
+  const root = adopter();
+  const pkg = `{\r\n  "name": "adopter",\r\n  "scripts": {\r\n    "lint": "node scripts/framework-check.mjs lint && eslint ."\r\n  }\r\n}\r\n`;
+  const makefile = ".PHONY: lint\r\n\r\nlint:\r\n\t@npm run lint\r\n";
+  write(root, "package.json", pkg);
+  write(root, "Makefile", makefile);
+  try {
+    const scripts = missingHarnessScripts(root);
+    const targets = missingMakeTargets(root);
+    assert.ok(scripts.length > 0 && targets.length > 0, "the fixture lacks harness commands");
+
+    let result = runUpgrade(root, "--dry-run", "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Would add harness commands to package\.json:/);
+    assert.match(result.output, /Would add make targets to your Makefile:/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg);
+    assert.equal(readFileSync(path.join(root, "Makefile"), "utf8"), makefile);
+
+    result = runUpgrade(root, "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /Added harness commands to package\.json:/);
+    assert.match(result.output, /Added make targets to your Makefile:/);
+    assert.doesNotMatch(result.output, /add them to package\.json|add them to your Makefile/, "nothing is left to paste");
+
+    const after = readFileSync(path.join(root, "package.json"), "utf8");
+    assert.doesNotMatch(after.replace(/\r\n/g, ""), /\n/, "package.json keeps CRLF");
+    const added = JSON.parse(after).scripts;
+    assert.equal(added.lint, "node scripts/framework-check.mjs lint && eslint .", "an existing script is never changed");
+    for (const { name, command } of scripts) assert.equal(added[name], command, name);
+    assert.deepEqual(Object.keys(added)[0], "lint", "new commands go after the adopter's own");
+
+    const mk = readFileSync(path.join(root, "Makefile"), "utf8");
+    assert.doesNotMatch(mk.replace(/\r\n/g, ""), /\n/, "the Makefile keeps CRLF");
+    assert.ok(mk.startsWith(".PHONY: lint "), "the adopter's own lines stay first");
+    const phony = mk.split("\r\n")[0].split(/\s+/);
+    for (const { target, block } of targets) {
+      assert.ok(phony.includes(target), `${target} is .PHONY`);
+      assert.ok(mk.includes(block.replace(/\n/g, "\r\n")), `${target}'s block is appended`);
+    }
+    assert.match(mk, /\r\nlint:\r\n\t@npm run lint\r\n/, "an existing target is never changed");
+
+    const backups = readdirSync(path.join(root, ".harness", "backups"));
+    const files = path.join(root, ".harness", "backups", backups.at(-1), "files");
+    assert.equal(gunzipSync(readFileSync(path.join(files, "package.json.gz"))).toString("utf8"), pkg);
+    assert.equal(gunzipSync(readFileSync(path.join(files, "Makefile.gz"))).toString("utf8"), makefile);
+
+    // Nothing is missing now: a second run adds nothing.
+    assert.deepEqual(missingHarnessScripts(root), []);
+    assert.deepEqual(missingMakeTargets(root), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade: a package.json that would not round-trip is left alone and the commands are printed (feat-074)", () => {
+  const root = adopter();
+  const pkg = `{ "name": "adopter", "scripts": { "lint": "eslint ." } }\n`;
+  write(root, "package.json", pkg);
+  try {
+    let result = runUpgrade(root);
+    assert.match(result.output, /add them to package\.json "scripts" \(or rerun with --apply-scripts to add them\)/);
+    result = runUpgrade(root, "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg);
+    assert.match(result.output, /not added: package\.json is formatted in a way the upgrade would change/);
+    assert.match(result.output, /^ {4}"activate": "node scripts\/framework-check\.mjs activate",$/m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

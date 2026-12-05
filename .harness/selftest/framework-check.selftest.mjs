@@ -4460,6 +4460,54 @@ test("pr: continue next-feature is announced with merge ask too (#122)", () => {
   }
 });
 
+test("pr: a branch that leaves the session notes alone is described by its own commits, merges skipped (feat-074)", () => {
+  const repo = prFixture();
+  try {
+    // The note reaches master, so a new branch from there has not touched it.
+    git(repo.root, "checkout", "-q", "master");
+    git(repo.root, "merge", "-q", "--ff-only", "feat/x");
+    git(repo.root, "push", "-q", "origin", "master");
+    git(repo.root, "checkout", "-q", "-b", "feat/y");
+    write(repo.root, "a.txt", "a\n");
+    commitAll(repo.root, "Upgrade the thing");
+    git(repo.root, "checkout", "-q", "master");
+    write(repo.root, "m.txt", "m\n");
+    commitAll(repo.root, "Meanwhile on master");
+    git(repo.root, "push", "-q", "origin", "master");
+    git(repo.root, "checkout", "-q", "feat/y");
+    git(repo.root, "merge", "-q", "--no-edit", "master");
+    write(repo.root, "b.txt", "b\n");
+    commitAll(repo.root, "Add the new commands");
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    const create = repo.calls().find((call) => call.args[1] === "create");
+    assert.deepEqual(create.args.slice(0, 8), ["pr", "create", "--base", "master", "--head", "feat/y", "--title", "Upgrade the thing"]);
+    assert.equal(create.body.trim(), "- Upgrade the thing\n- Add the new commands");
+    assert.doesNotMatch(create.body, /Ship the thing|Meanwhile|Merge/);
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: a branch that changes the latest session note still takes the pull request from it (feat-074)", () => {
+  const repo = prFixture();
+  try {
+    git(repo.root, "checkout", "-q", "master");
+    git(repo.root, "merge", "-q", "--ff-only", "feat/x");
+    git(repo.root, "push", "-q", "origin", "master");
+    git(repo.root, "checkout", "-q", "-b", "feat/z");
+    write(repo.root, "progress/001-2026-12-01.md", "### Session 001 — 2026-12-01 — Ship the thing (feat-001)\n\n- Goal: ship it\n- Completed: it shipped, and the follow-up too\n");
+    commitAll(repo.root, "Amend the note");
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    const create = repo.calls().find((call) => call.args[1] === "create");
+    assert.equal(create.args[7], "Ship the thing (feat-001)");
+    assert.match(create.body, /and the follow-up too/);
+  } finally {
+    repo.done();
+  }
+});
+
 test("lint:autonomy and the brief: shipped default valid, bad values and dropped safety stops rejected (feat-065)", () => {
   const root = progressFixture([], []);
   try {
