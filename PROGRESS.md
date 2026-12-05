@@ -140,4 +140,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 120 — 2026-12-02 — feat-070: skill descriptions say when to use each skill](progress/120-2026-12-02.md)
 - [Session 121 — 2026-12-03 — feat-071: harness skills also appear as Claude Code native skills](progress/121-2026-12-03.md)
 - [Session 122 — 2026-12-03 — feat-072: run the plan unattended, one fresh session per feature](progress/122-2026-12-03.md)
+- [Session 123 — 2026-12-04 — feat-074: fixes found by upgrading a real adopter](progress/123-2026-12-04.md)
 <!-- END GENERATED PROGRESS -->
