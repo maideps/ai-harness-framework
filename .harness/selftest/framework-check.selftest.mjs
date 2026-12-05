@@ -548,3 +548,30 @@ test("check: --full reaches the matrix; a plain check and verify-feature's HARNE
     cleanup(root);
   }
 });
+
+test("e2e: moving a file out of templates/ counts as an adoption change, committed or not (feat-075 review)", () => {
+  for (const commit of [true, false]) {
+    const root = e2eScopeFixture();
+    try {
+      git(root, "mv", "templates/README.md", "MOVED.md");
+      if (commit) commitAll(root, "move a template out");
+      const result = run(root, "e2e", [], {}, { unset: E2E_UNSET });
+      assert.equal(result.exit, 0, result.output);
+      assert.ok(matrixRan(result), `commit=${commit}: ${result.output}`);
+      assert.ok(result.stdout.includes("Adoption matrix runs: 1 adoption file(s) changed against master, first templates/README.md"), result.output);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
+test("e2e: an adopter given an option still reports its SKIP, as before (feat-075 review)", () => {
+  const root = selfTestFixture();
+  try {
+    const result = run(root, "e2e", ["--fast"], {}, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /\[SKIP\] No end-to-end tests configured/);
+  } finally {
+    cleanup(root);
+  }
+});

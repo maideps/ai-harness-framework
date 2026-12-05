@@ -2039,8 +2039,6 @@ function adoptionMatrixScope(e2eArgs) {
 }
 
 function reportE2eStatus(e2eArgs = []) {
-  const unknown = e2eArgs.filter((arg) => arg !== "--full");
-  if (unknown.length > 0) fail(`unknown e2e option ${unknown[0]} (expected --full)`);
   // The adoption matrix is this repository's e2e layer (feat-004). It generates
   // throwaway adopter repos from the manifest and runs the harness in each.
   if (process.env.CW_SKIP_ADOPTION_MATRIX === "1") {
@@ -2064,6 +2062,9 @@ function reportE2eStatus(e2eArgs = []) {
     console.log("[SKIP] Adoption matrix not present — e2e layer not configured");
     return;
   }
+  // Checked only here, so an adopter e2e and the guards above behave as before (feat-075).
+  const unknown = e2eArgs.filter((arg) => arg !== "--full");
+  if (unknown.length > 0) fail(`unknown e2e option ${unknown[0]} (expected --full)`);
   const { reason, scope } = adoptionMatrixScope(e2eArgs);
   if (!reason) {
     console.log(
@@ -3327,12 +3328,13 @@ function isDocumentationPath(file) {
 
 // Changed files relative to the current directory: the branch's diff from its merge-base with
 // the default branch, plus uncommitted and untracked files. null when no base can be found.
+// --no-renames lists a moved file under both paths, so a move out of docs/ or templates/ counts.
 function changedFilesForScope() {
   if (gitCapture(["rev-parse", "--show-prefix"]) === null) return null;
   const found = findDefaultBase();
   if (!found) return null;
-  const committed = gitCapture(["diff", "--name-only", "--relative", `${found.base}..HEAD`]);
-  const working = gitCapture(["diff", "--name-only", "--relative", "HEAD"]);
+  const committed = gitCapture(["diff", "--name-only", "--no-renames", "--relative", `${found.base}..HEAD`]);
+  const working = gitCapture(["diff", "--name-only", "--no-renames", "--relative", "HEAD"]);
   const untracked = gitCapture(["ls-files", "--others", "--exclude-standard"]);
   if (committed === null || working === null || untracked === null) return null;
   const files = [committed, working, untracked].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
