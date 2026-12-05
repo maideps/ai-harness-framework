@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { RUNNER, fixture, write, run, cleanup, baseManifest, manifestFixture, progressFixture, todayLocal, git, commitAll, SCOPE_STEPS, scopeFixture, ran } from "./framework-check-helpers.mjs";
+import { RUNNER, fixture, write, run, cleanup, baseManifest, manifestFixture, progressFixture, todayLocal, git, commitAll } from "./framework-check-helpers.mjs";
 
 test("ensureManifest: fails when a shipped skill named in shippedSkills has no SKILL.md (feat-026)", () => {
   const manifest = baseManifest({ core: [...baseManifest().core, "skills/"], shippedSkills: ["verification", "gone"] });
@@ -30,22 +30,6 @@ test("shipped skills tell agents to look at captures before committing and at th
   assert.match(skill("testing"), /"captures": \["test-results\/\*\*\/\*\.png"\]/);
   for (const name of ["verification", "review", "testing"]) {
     assert.match(skill(name), /video/i, `${name} says what video is for`);
-  }
-});
-
-test("check: code, a SKILL.md or a template next to docs runs every step (feat-056)", () => {
-  for (const extra of ["src/app.js", "skills/x/SKILL.md", "templates/docs/USAGE.md"]) {
-    const root = scopeFixture();
-    try {
-      write(root, "README.md", "# X\n\nMore.\n");
-      write(root, extra, "changed\n");
-      const result = run(root, "check");
-      assert.equal(result.exit, 0, result.output);
-      assert.deepEqual(ran(result.output), SCOPE_STEPS, extra);
-      assert.match(result.output, /check scope: full \(1 non-documentation file\(s\) changed\)/, extra);
-    } finally {
-      cleanup(root);
-    }
   }
 });
 

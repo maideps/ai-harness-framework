@@ -43,7 +43,9 @@ export function run(root, mode, args = [], env = {}, { unset = [] } = {}) {
   const result = spawnSync(process.execPath, [RUNNER, mode, ...args], {
     cwd: root,
     encoding: "utf8",
-    timeout: 30000,
+    // A guard against a hung runner, not a speed limit: with the test files running in parallel
+    // (feat-075), a test that chains several npm runs took over 30 s under load on Windows.
+    timeout: 120000,
     env: { ...inheritedEnv, ...env },
   });
   const stdout = result.stdout ?? "";

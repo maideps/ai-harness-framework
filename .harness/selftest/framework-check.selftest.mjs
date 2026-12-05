@@ -311,6 +311,22 @@ test("check: a docs-only change runs lint and reports the other steps as SKIP, n
   }
 });
 
+test("check: code, a SKILL.md or a template next to docs runs every step (feat-056)", () => {
+  for (const extra of ["src/app.js", "skills/x/SKILL.md", "templates/docs/USAGE.md"]) {
+    const root = scopeFixture();
+    try {
+      write(root, "README.md", "# X\n\nMore.\n");
+      write(root, extra, "changed\n");
+      const result = run(root, "check");
+      assert.equal(result.exit, 0, result.output);
+      assert.deepEqual(ran(result.output), SCOPE_STEPS, extra);
+      assert.match(result.output, /check scope: full \(1 non-documentation file\(s\) changed\)/, extra);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
 test("check: --full, HARNESS_CHECK_FULL=1, no changes and no base each run every step (feat-056)", () => {
   const root = scopeFixture();
   try {
