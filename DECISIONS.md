@@ -1041,7 +1041,7 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 ### D-066: `npm run check` is scoped to what the change touched; the full chain is `check-full`
 
 **Date:** 2026-11-27
-**Status:** accepted
+**Status:** accepted; verify-feature sets HARNESS_CHECK_FULL=gate since D-080, which leaves the adoption matrix scoped
 **Context:** `npm run check` ran every layer on every change, about six minutes here, including for a typo in a Markdown file. A check that costs the same for every change gets skipped exactly when it seems unnecessary, and it is longer than an agent shell's default command timeout. crux, an agent kernel described in a public article, classifies the diff with a script and runs only the checks that apply ("a docs change passes three"), because judged by eye every change looks small. `check` was a plain `&&` chain in package.json, which cannot skip a step.
 **Decision:**
 - The chain moves unchanged to a `check-full` script (npm and make). `check` becomes a runner mode that classifies the changed files (the branch's diff from its merge-base with the default branch, plus uncommitted and untracked files) and runs either `npm run check-full` or, for a documentation-only change, `npm run lint` followed by a SKIP line per other step.
@@ -1281,3 +1281,21 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: an upgrade is one command plus a review of the diff, not a paste exercise, and a file an adopter classified stays classified. Pull requests opened outside the feature cycle get a title that names their change.
 - Negative: an added script or target follows the framework's version even where the adopter would have customised it, which the adopter does afterwards like any other edit. A `package.json` with unusual formatting still needs the paste.
+
+### D-080: The framework-check self-tests run in parallel files; the adoption matrix runs only for changes that touch adoption
+
+**Date:** 2026-12-05
+**Status:** accepted
+**Context:** The feat-074 gate took about 19 minutes on Windows: Layer 1 2 s, Layer 2 333 s (406 tests), Layer 3 817 s. Layer 2 was dominated by `framework-check.selftest.mjs`, one 5,873-line file of 254 tests that spawn git and node. `node --test` runs separate files in parallel but the tests of one file one after another, so that file set the layer's length. Layer 3 was dominated by the adoption matrix, which builds throwaway adopters for five stacks, simulates an upgrade and runs the full self-test suite in an adopter, for every feature, though most features change nothing it exercises. The checks that really validated feat-074 ran in 10 to 30 seconds of targeted tests. A usage audit the same day concluded that the framework drifts toward ceremony.
+**Decision:**
+- `framework-check.selftest.mjs` is split by area into `framework-check*.selftest.mjs` files (lanes, gate, pr, progress, features, arch, skills, shape, hooks, lint, and the layers in the file that keeps the old name). Helpers two or more of them use live in `.harness/selftest/framework-check-helpers.mjs`, which the selftest runner does not run because it is not a `*.selftest.mjs` file. The old name stays so that `harness-upgrade`, which copies `.harness/selftest/` and never deletes, overwrites an adopter's old copy instead of leaving it to run twice.
+- In the framework repository, `npm run e2e` runs the adoption matrix only when the branch changes `scripts/create-harness.mjs`, `scripts/harness-upgrade.mjs`, `scripts/adoption-matrix.mjs`, `scripts/stack-detect.mjs`, `.harness/manifest.json` or anything under `templates/`, against its merge-base with the default branch plus uncommitted and untracked files (D-066's comparison). Otherwise it reports the matrix as SKIP, with the reason and `npm run e2e -- --full`.
+- `npm run e2e -- --full`, `npm run check -- --full` (`make check FULL=1`), `HARNESS_CHECK_FULL=1`, a set `CI` variable and a missing default-branch base always run it.
+- `verify-feature` keeps that scope, as the human decided on 2026-12-05: it sets `HARNESS_CHECK_FULL=gate` for its layers instead of `1`. `npm run check` treats `gate` as full, so a gate still never scopes the check (D-066), but the matrix runs only for an adoption change. CI runs `npm run check -- --full` on every pull request, so no change reaches master without the matrix.
+**Alternatives considered:**
+- Let `verify-feature` always run the matrix — rejected by the human: the gate would keep its 13-minute Layer 3 while CI already runs the matrix before every merge.
+- Add `scripts/framework-check.mjs` to the adoption files — rejected: the matrix does run the runner inside adopters, but nearly every feature changes it, so the scope would save nothing. A runner change that breaks adopters is caught by CI instead of the local gate.
+- Raise `node --test`'s concurrency or split by line ranges — rejected: concurrency already covers every file, and files by area are where the next test for an area goes.
+**Consequences:**
+- Positive: a feature that touches no adoption file passes its gate without the matrix, and Layer 2 runs its framework-check tests across several processes. The times measured are in the feat-075 session note.
+- Negative: a runner change that breaks adopters now fails in CI, after the pull request is opened, rather than in the local gate. The evidence of such a gate shows the matrix as a SKIP inside Layer 3.

@@ -2009,7 +2009,38 @@ function runSelfTests({ full = true } = {}) {
   pass("Runner unit tests pass");
 }
 
-function reportE2eStatus() {
+// The adoption matrix proves that create-harness and harness-upgrade turn the manifest and
+// templates into working adopters, so it runs when the branch changes one of these; anything
+// else it would retest unchanged, in about 13 minutes on Windows (feat-075, D-080).
+const ADOPTION_FILES = [
+  "scripts/create-harness.mjs",
+  "scripts/harness-upgrade.mjs",
+  "scripts/adoption-matrix.mjs",
+  "scripts/stack-detect.mjs",
+  ".harness/manifest.json",
+];
+
+function isAdoptionPath(file) {
+  return ADOPTION_FILES.includes(file) || file.startsWith("templates/");
+}
+
+// Why the matrix must run, or null with the changed files when it may be skipped. CI, --full and
+// HARNESS_CHECK_FULL=1 always run it; verify-feature's HARNESS_CHECK_FULL=gate does not.
+function adoptionMatrixScope(e2eArgs) {
+  if (e2eArgs.includes("--full")) return { reason: "--full" };
+  if (process.env.HARNESS_CHECK_FULL === "1") return { reason: "HARNESS_CHECK_FULL=1" };
+  const ci = process.env.CI ?? "";
+  if (ci !== "" && ci !== "false" && ci !== "0") return { reason: `CI=${ci}` };
+  const scope = changedFilesForScope();
+  if (!scope) return { reason: "no default-branch base to compare with" };
+  const touched = scope.files.filter(isAdoptionPath);
+  if (touched.length > 0) return { reason: `${touched.length} adoption file(s) changed against ${scope.ref}, first ${touched[0]}` };
+  return { reason: null, scope };
+}
+
+function reportE2eStatus(e2eArgs = []) {
+  const unknown = e2eArgs.filter((arg) => arg !== "--full");
+  if (unknown.length > 0) fail(`unknown e2e option ${unknown[0]} (expected --full)`);
   // The adoption matrix is this repository's e2e layer (feat-004). It generates
   // throwaway adopter repos from the manifest and runs the harness in each.
   if (process.env.CW_SKIP_ADOPTION_MATRIX === "1") {
@@ -2033,6 +2064,14 @@ function reportE2eStatus() {
     console.log("[SKIP] Adoption matrix not present — e2e layer not configured");
     return;
   }
+  const { reason, scope } = adoptionMatrixScope(e2eArgs);
+  if (!reason) {
+    console.log(
+      `[SKIP] Adoption matrix — no adoption file changed against ${scope.ref} (${scope.files.length} changed file(s); it runs for ${ADOPTION_FILES.join(", ")} or templates/) — npm run e2e -- --full runs it`,
+    );
+    return;
+  }
+  console.log(`Adoption matrix runs: ${reason}`);
   const result = spawnSync(process.execPath, [matrix], { stdio: "inherit" });
   const exit = result.error ? 1 : (result.status ?? 1);
   if (exit !== 0) {
@@ -3313,8 +3352,8 @@ function checkFullSteps() {
   return steps.every((step) => /^npm run [\w:-]+$/.test(step)) ? steps : null;
 }
 
-function runNpmScript(command) {
-  const result = spawnSync(command, { stdio: "inherit", shell: true });
+function runNpmScript(command, env = process.env) {
+  const result = spawnSync(command, { stdio: "inherit", shell: true, env });
   return result.error ? 1 : (result.status ?? 1);
 }
 
@@ -3327,6 +3366,7 @@ function scopedCheck(args) {
   let reason = null;
   if (args.includes("--full")) reason = "--full";
   else if (process.env.HARNESS_CHECK_FULL === "1") reason = "HARNESS_CHECK_FULL=1";
+  else if (process.env.HARNESS_CHECK_FULL === "gate") reason = "HARNESS_CHECK_FULL=gate";
   const steps = checkFullSteps();
   const scope = reason ? null : changedFilesForScope();
   if (!reason) {
@@ -3337,7 +3377,9 @@ function scopedCheck(args) {
   }
   if (reason) {
     console.log(`=== check scope: full (${reason}) — running npm run check-full ===`);
-    process.exit(runNpmScript("npm run check-full"));
+    // --full reaches the e2e step too, which otherwise runs the adoption matrix only for a
+    // change that touches adoption (feat-075).
+    process.exit(runNpmScript("npm run check-full", args.includes("--full") ? { ...process.env, HARNESS_CHECK_FULL: "1" } : process.env));
   }
   const skipped = steps.filter((step) => step !== "npm run lint");
   console.log(`=== check scope: docs-only change (${scope.files.length} file(s) against ${scope.ref}) — running npm run lint; ${skipped.length} other step(s) SKIP ===`);
@@ -3458,10 +3500,12 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     // and a pass can be audited; the evidence names the log, the command and the duration.
     const logFile = `${logDir}/${String(index + 1).padStart(2, "0")}-${slugify(layer.label)}.log`;
     const started = Date.now();
-    // A gate never scopes: a Layer 3 of npm run check runs every step (feat-056). And a gate
+    // A gate never scopes npm run check: a Layer 3 of npm run check runs every step (feat-056).
+    // The adoption matrix alone keeps its scope, running only for a change that touches adoption;
+    // CI runs it on every pull request (feat-075, D-080). And a gate
     // started from inside a `node --test` run must not pass on its NODE_TEST_CONTEXT, which
     // makes every `node --test` a layer runs skip its files and exit 0 (#101).
-    const layerEnv = { ...process.env, HARNESS_CHECK_FULL: "1" };
+    const layerEnv = { ...process.env, HARNESS_CHECK_FULL: "gate" };
     delete layerEnv.NODE_TEST_CONTEXT;
     const run = spawnSync(layer.cmd, {
       encoding: "utf8",
@@ -4599,7 +4643,7 @@ function printHelp() {
   console.log("  typecheck      Layer 1b: type checking");
   console.log("  test           Layer 2: runtime tests");
   console.log("  build          Layer 3: build verification");
-  console.log("  e2e            Layer 3b: end-to-end tests");
+  console.log("  e2e [--full]   Layer 3b: end-to-end tests (here: the adoption matrix, when the change touches adoption)");
   console.log("  quality        Opt-in metric gates from .harness/quality.json (coverage, mutation, …)");
   console.log("  check-arch     Architecture constraint enforcement");
   console.log("  verify-feature F=<id> [SKIP_REVIEW=1]  Run all verification layers for a feature (commit its code first; needs .harness/reviews/<id>.md)");
@@ -4834,7 +4878,7 @@ switch (mode) {
     break;
   }
   case "e2e": {
-    reportE2eStatus();
+    reportE2eStatus(args);
     break;
   }
   case "dev": {

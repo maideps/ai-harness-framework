@@ -417,3 +417,134 @@ test("run-layer: a script that runs real commands and also delegates to another 
     cleanup(root);
   }
 });
+
+// ---- feat-075 (D-080): the adoption matrix runs only for a change that touches adoption ----
+//
+// A framework repository on master (stub matrix, an adoption script, a template and product
+// code) with a branch `work`. CI, HARNESS_CHECK_FULL and the matrix guards are unset, so each
+// test sees only the variables it passes.
+
+const E2E_UNSET = ["CI", ...MATRIX_VARS];
+
+function e2eScopeFixture() {
+  const root = selfTestFixture({ framework: true, failing: false });
+  const runner = RUNNER.replace(/\\/g, "/");
+  const scripts = { check: `node "${runner}" check`, "check-full": "npm run e2e", e2e: `node "${runner}" e2e` };
+  write(root, "package.json", `${JSON.stringify({ name: "x", private: true, scripts }, null, 2)}\n`);
+  write(root, "scripts/create-harness.mjs", "// create\n");
+  write(root, "templates/README.md", "# Template\n");
+  write(root, "src/app.js", "1\n");
+  git(root, "init", "-q", "-b", "master");
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  commitAll(root, "base");
+  git(root, "checkout", "-q", "-b", "work");
+  return root;
+}
+
+function matrixRan(result) {
+  return result.stdout.includes("STUB ADOPTION MATRIX RAN");
+}
+
+test("e2e: the adoption matrix runs when the branch changes an adoption file, committed, uncommitted or untracked (feat-075)", () => {
+  const cases = [
+    ["scripts/create-harness.mjs", "commit"],
+    [".harness/manifest.json", "commit"],
+    ["templates/README.md", "edit"],
+    ["scripts/stack-detect.mjs", "untracked"],
+    ["templates/docs/NEW.md", "untracked"],
+  ];
+  for (const [file, how] of cases) {
+    const root = e2eScopeFixture();
+    try {
+      const content = file === ".harness/manifest.json" ? `${JSON.stringify({ frameworkRepository: true, version: "2" }, null, 2)}\n` : "changed\n";
+      write(root, file, content);
+      if (how === "commit") commitAll(root, `change ${file}`);
+      const result = run(root, "e2e", [], {}, { unset: E2E_UNSET });
+      assert.equal(result.exit, 0, result.output);
+      assert.ok(matrixRan(result), `${file} (${how}): ${result.output}`);
+      assert.ok(result.stdout.includes(`Adoption matrix runs: 1 adoption file(s) changed against master, first ${file}`), result.output);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
+test("e2e: a change that touches no adoption file reports the matrix as SKIP with its reason (feat-075)", () => {
+  const root = e2eScopeFixture();
+  try {
+    let result = run(root, "e2e", [], {}, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.ok(!matrixRan(result), result.output);
+    assert.match(result.stdout, /\[SKIP\] Adoption matrix — no adoption file changed against master \(0 changed file\(s\);/);
+
+    write(root, "src/app.js", "2\n");
+    write(root, "scripts/framework-check-like.mjs", "x\n");
+    commitAll(root, "product code");
+    write(root, "README.md", "# X\n");
+    result = run(root, "e2e", [], {}, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.ok(!matrixRan(result), result.output);
+    assert.match(result.stdout, /\[SKIP\] Adoption matrix — no adoption file changed against master \(3 changed file\(s\); it runs for scripts\/create-harness\.mjs, .* or templates\/\) — npm run e2e -- --full runs it/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("e2e: --full, HARNESS_CHECK_FULL=1, CI and no base run the matrix; gate, CI=false and an unknown option do not (feat-075)", () => {
+  const root = e2eScopeFixture();
+  try {
+    write(root, "src/app.js", "2\n");
+    commitAll(root, "product code");
+    const forced = [
+      [["--full"], {}, "--full"],
+      [[], { HARNESS_CHECK_FULL: "1" }, "HARNESS_CHECK_FULL=1"],
+      [[], { CI: "true" }, "CI=true"],
+    ];
+    for (const [args, env, reason] of forced) {
+      const result = run(root, "e2e", args, env, { unset: E2E_UNSET });
+      assert.equal(result.exit, 0, result.output);
+      assert.ok(matrixRan(result), `${reason}: ${result.output}`);
+      assert.ok(result.stdout.includes(`Adoption matrix runs: ${reason}`), result.output);
+    }
+    for (const env of [{ HARNESS_CHECK_FULL: "gate" }, { CI: "false" }, { CI: "0" }]) {
+      const result = run(root, "e2e", [], env, { unset: E2E_UNSET });
+      assert.equal(result.exit, 0, result.output);
+      assert.ok(!matrixRan(result), `${JSON.stringify(env)}: ${result.output}`);
+    }
+    const unknown = run(root, "e2e", ["--fast"], {}, { unset: E2E_UNSET });
+    assert.equal(unknown.exit, 1, unknown.output);
+    assert.match(unknown.output, /unknown e2e option --fast \(expected --full\)/);
+    assert.ok(!matrixRan(unknown));
+
+    git(root, "branch", "-m", "master", "trunk");
+    const noBase = run(root, "e2e", [], {}, { unset: E2E_UNSET });
+    assert.ok(matrixRan(noBase), noBase.output);
+    assert.match(noBase.stdout, /Adoption matrix runs: no default-branch base to compare with/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("check: --full reaches the matrix; a plain check and verify-feature's HARNESS_CHECK_FULL=gate run the full chain but scope it (feat-075)", () => {
+  const root = e2eScopeFixture();
+  try {
+    write(root, "src/app.js", "2\n");
+    let result = run(root, "check", ["--full"], {}, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.ok(matrixRan(result), result.output);
+
+    result = run(root, "check", [], {}, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /check scope: full \(1 non-documentation file\(s\) changed\)/);
+    assert.ok(!matrixRan(result), result.output);
+    assert.match(result.stdout, /\[SKIP\] Adoption matrix — no adoption file changed/);
+
+    result = run(root, "check", [], { HARNESS_CHECK_FULL: "gate" }, { unset: E2E_UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /check scope: full \(HARNESS_CHECK_FULL=gate\)/);
+    assert.ok(!matrixRan(result), result.output);
+  } finally {
+    cleanup(root);
+  }
+});

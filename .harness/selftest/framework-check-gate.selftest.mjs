@@ -603,7 +603,7 @@ test("verify-feature: a Layer 3 of npm run check runs every step even on a docs-
     const logDir = path.join(root, ".harness", "logs", "feat-001");
     const log = readdirSync(logDir).map((file) => readFileSync(path.join(logDir, file), "utf8")).join("\n");
     assert.deepEqual(ran(log), SCOPE_STEPS);
-    assert.match(log, /full \(HARNESS_CHECK_FULL=1\)/);
+    assert.match(log, /full \(HARNESS_CHECK_FULL=gate\)/);
   } finally {
     cleanup(root);
   }
