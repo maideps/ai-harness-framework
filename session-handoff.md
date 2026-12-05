@@ -2,49 +2,46 @@
 
 ## Current Objective
 
-- Goal: fix the three defects found by upgrading a real adopter, ai-agentops (feat-074).
-- Current status: feat-074 passed the gate with bound evidence on f55d139. A fresh subagent reviewed it and raised 14 findings: 12 fixed in 1771841, 2 accepted. The PR is opened with npm run pr (auto-merge).
-- Branch / commit: `feat/feat-074-adopter-upgrade-fixes`
+- Goal: make the verification gate faster without weakening it (feat-075).
+- Current status: feat-075 passed the gate with bound evidence on 2178e87. A fresh subagent reviewed it: 7 findings, 4 fixed in 55c8449, 3 accepted. The first gate run failed once on a test timeout under parallel load, which 2178e87 fixed. The PR is opened with npm run pr (auto-merge).
+- Branch / commit: `claude/suspicious-archimedes-4d72c6`
 
 ## Completed This Session
 
-- [x] Usage audit of the Claude Code transcripts of 8 adopters. The commands added since feat-054 had never run outside this repository; backups, lanes, sweep, report and hooks went nearly unused; skills were loaded about 18 times in total.
-- [x] ai-agentops upgraded by hand to master (maideps/ai-agentops PR #15; it waits for a person to merge).
-- [x] harness-upgrade keeps adopter-classified instance entries by moving them to productRoots.
-- [x] `--apply-scripts` adds the missing harness scripts and make targets, keeping the adopter's bytes.
-- [x] `npm run pr` describes its own branch.
-- [x] Docs, D-079, and status notes on D-071 and D-074.
+- [x] framework-check.selftest.mjs split by area into eleven files plus framework-check-helpers.mjs; all 254 tests kept under the same names (260 with the new ones).
+- [x] `npm run e2e` runs the adoption matrix only when the branch touches adoption files; `--full`, `check -- --full`, `HARNESS_CHECK_FULL=1` and CI always run it; verify-feature keeps the scope (`HARNESS_CHECK_FULL=gate`, the human's decision, D-080).
+- [x] Changed-file lists use `--no-renames`, so a move out of templates/ or docs/ counts.
+- [x] Docs: D-080, USAGE (both copies), ARCHITECTURE, AGENTS.md, README, the quality document.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Feature tests | `node --test --test-name-pattern=feat-074 .harness/selftest/*.selftest.mjs` | PASS | 9 new tests; 3 feat-062 tests updated |
-| Feature gate | `npm run verify-feature -- feat-074` | PASS | Bound evidence on f55d139; 406 tests, 3 skipped |
-| Real adopter | fixed `harness-upgrade --apply-scripts` on ai-agentops origin/main | PASS | SECURITY.md moved, commands added, check-arch passes |
+| Layer 2 before/after | `npm run test` | PASS | 282 s before, 106 s alone and 126.5 s in the gate after |
+| Matrix | `npm run e2e -- --full` | PASS | 370 s before, 238 s after; the shipped self-test cell passes in an adopter |
+| Feature gate | `npm run verify-feature -- feat-075` | PASS | Bound on 2178e87; Layer 3 410 s with the matrix (the branch edits templates/) |
 
 ## Files Changed
 
-- `scripts/harness-upgrade.mjs`, `scripts/framework-check.mjs`
-- `.harness/selftest/harness-upgrade.selftest.mjs`, `.harness/selftest/framework-check.selftest.mjs`, `.harness/reviews/feat-074.md`, `.harness/state/feat-074.json`
-- `feature_list.json`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `DECISIONS.md`, `README.md`, `docs/quality-document.md`
+- `scripts/framework-check.mjs`, `.harness/selftest/framework-check*.selftest.mjs`, `.harness/selftest/framework-check-helpers.mjs`, `.harness/reviews/feat-075.md`
+- `DECISIONS.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- D-079: an unclassified adopter instance entry moves to productRoots; `--apply-scripts` adds the missing commands but never changes existing ones, and leaves alone a package.json that does not round-trip or a Makefile with include; `npm run pr` uses the note only when the branch wrote it.
+- D-080: the self-tests run in parallel files; the adoption matrix runs only for adoption changes, also in verify-feature; CI and `--full` always run it.
 
 ## Blockers / Risks
 
-- make is not installed here, so no edited Makefile ran through make.
-- ai-agentops PR #15 lacks run-plan; rerunning the fixed upgrade there adds it.
-- A gate takes about 19 minutes: the 5,873-line framework-check selftest file runs serially, and the e2e matrix runs for every feature.
+- A runner change that breaks adopters is caught by CI's matrix, not the local gate.
+- The adoption list leaves out harness-backup, skill-wrappers, harness-docs, harness-report and `.harness/selftest/`, which the matrix also exercises; widening it is a redeclare for the human.
+- C: has about 3.7 GB free. Point TEMP/TMP at D: for the full check.
 
 ## Next Session Startup
 
 1. Read `AGENTS.md`, then run `./init.sh` and read the session brief it prints.
 2. Read the latest note under `progress/`.
-3. No planned feature is left. A new one needs `npm run shape` and a person's approval.
+3. New work starts with `npm run shape -- "<idea>"`.
 
 ## Recommended Next Step
 
-- Speed up verification: split the framework-check selftest file, and scope the e2e matrix to changes that touch adoption. Use ai-agentops with the new commands before adding features, and remove what goes unused.
+- The quality layer's coverage gate reruns the whole self-test suite (140 s), duplicating Layer 2. Measuring coverage inside the test layer would cut most of what is left of Layer 3; offer it to the human as an idea to shape.
