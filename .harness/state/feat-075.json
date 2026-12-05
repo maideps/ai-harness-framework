@@ -1,0 +1,31 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
+      "answer": "'Adoption file' is a changed path equal to one of the five files named or starting with templates/, compared as the repository-relative path git prints with --relative from the harness root (the same list changedFilesForScope builds for npm run check). 'CI environment variable is set' means CI is non-empty and not 'false' or '0'; GitHub Actions sets CI=true. 'Grouped by area' means each new file holds the tests of one family of commands (lint and progress log, lanes, verify-feature and evidence, pr/next/autonomy, shape and context-cost, skills, manifest and arch rules, and so on); a helper used by only one file stays in that file, a helper used by two or more moves to framework-check-helpers.mjs. HARNESS_CHECK_FULL keeps meaning 'never scope' when it is 1; the new value gate means 'every layer unscoped except the adoption matrix'.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which inputs and edge cases does the behavior not cover (empty, missing, duplicate, very large, other platforms)?",
+      "answer": "No changed files at all scopes the matrix out (nothing touched adoption), unlike npm run check, which runs everything when nothing changed, because the matrix only proves adoption. Not a git repository, or no default-branch ref, counts as no base and runs the matrix. A harness in a subfolder of its git repository compares paths relative to that folder, as changedFilesForScope already does. The existing guards keep their order and win first: CW_SKIP_ADOPTION_MATRIX, CW_ADOPTION_CELL, an adopter repository, a missing scripts/adoption-matrix.mjs. The split runs on Windows and Linux; tests that spawn git keep their 30 s timeouts, and a timeout under parallel load is treated as a failure to fix, not to retry.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What happens on each error case: what is reported, and what is left unchanged?",
+      "answer": "If a git command fails while listing changed files, changedFilesForScope returns null and the matrix runs (the safe direction). An unknown e2e option fails naming it, as check does for an unknown option. A failing matrix still exits 1 and stops the chain. If a split file cannot import the helper module, node --test reports that file as failed and the test layer fails; nothing is skipped silently.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files and docs will the change touch, and which must stay untouched?",
+      "answer": "Touched: scripts/framework-check.mjs (reportE2eStatus, scopedCheck passing HARNESS_CHECK_FULL=1 on --full, verifyFeature's layer environment, help text), .harness/selftest/framework-check*.selftest.mjs and framework-check-helpers.mjs, docs/USAGE.md and templates/docs/USAGE.md (kept identical in this paragraph), AGENTS.md's verification paragraph, DECISIONS.md (a new decision recording that verify-feature scopes the matrix and why), README.md, docs/quality-document.md, the session note and handoff. Untouched: scripts/harness-upgrade.mjs (it already copies .harness/selftest/ as a CORE folder and never deletes, and LEGACY_SELF_TEST_NAMES concerns only the old tests/ layout), scripts/adoption-matrix.mjs, .harness/manifest.json (core lists the folder), .github/workflows/ci.yml (already runs npm run check -- --full) and every other self-test file.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "Yes. The split and 'same 254 tests' are checked by the before/after count of test names (node --test --test-reporter=spec output, or a grep of test( declarations, compared as sorted name lists). The helper not being run as a test is checked by the selftest runner only picking *.selftest.mjs and *.smoke.mjs and by the count. Upgrade delivery and selftest --full in an adopter are checked by npm run e2e -- --full, whose selftest cell builds an adopter and runs selftest --full there. Each e2e scope sentence has its own runner test; verify-feature's HARNESS_CHECK_FULL=gate is checked by the gate test (npm run check still full, e2e scoped). 'Faster' is the measured times in the session note.",
+      "source": "feature_list.json"
+    }
+  ]
+}
