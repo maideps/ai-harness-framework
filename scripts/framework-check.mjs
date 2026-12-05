@@ -2418,14 +2418,22 @@ function defaultBranchName() {
   return null;
 }
 
-// The pull request's title and body: the latest session note, else the last commit.
+// The pull request's title and body: the latest session note when this branch added or changed
+// it, else the branch's own commits, else the last commit. The note alone titled an adopter's
+// harness upgrade after an unrelated live run (feat-074, D-079).
 function pullRequestText() {
+  const found = findDefaultBase();
   const latest = existsSync("progress") ? progressSessions().at(-1) : undefined;
-  if (latest) {
+  // --relative: paths from the current directory, like the note's, when the harness lives in a
+  // subfolder of its git repository.
+  const branchFiles = found ? (gitCapture(["diff", "--name-only", "--relative", `${found.base}..HEAD`]) ?? "").split(/\r?\n/) : [];
+  if (latest && branchFiles.includes(`progress/${latest.filename}`)) {
     const [heading, ...rest] = readText(path.join("progress", latest.filename)).split(/\r?\n/);
     const title = heading.split(" — ").slice(2).join(" — ").trim() || heading.replace(/^#+\s*/, "");
     return { title, body: rest.join("\n").trim() };
   }
+  const subjects = found ? (gitCapture(["log", "--no-merges", "--reverse", "--format=%s", `${found.base}..HEAD`]) ?? "").split(/\r?\n/).filter(Boolean) : [];
+  if (subjects.length > 0) return { title: subjects[0], body: subjects.map((subject) => `- ${subject}`).join("\n") };
   return { title: gitCapture(["log", "-1", "--format=%s"]) ?? "Changes", body: gitCapture(["log", "-1", "--format=%b"]) ?? "" };
 }
 
