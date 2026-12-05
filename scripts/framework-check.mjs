@@ -2424,7 +2424,9 @@ function defaultBranchName() {
 function pullRequestText() {
   const found = findDefaultBase();
   const latest = existsSync("progress") ? progressSessions().at(-1) : undefined;
-  const branchFiles = found ? (gitCapture(["diff", "--name-only", `${found.base}..HEAD`]) ?? "").split(/\r?\n/) : [];
+  // --relative: paths from the current directory, like the note's, when the harness lives in a
+  // subfolder of its git repository.
+  const branchFiles = found ? (gitCapture(["diff", "--name-only", "--relative", `${found.base}..HEAD`]) ?? "").split(/\r?\n/) : [];
   if (latest && branchFiles.includes(`progress/${latest.filename}`)) {
     const [heading, ...rest] = readText(path.join("progress", latest.filename)).split(/\r?\n/);
     const title = heading.split(" — ").slice(2).join(" — ").trim() || heading.replace(/^#+\s*/, "");

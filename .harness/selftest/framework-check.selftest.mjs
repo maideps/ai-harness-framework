@@ -4508,6 +4508,50 @@ test("pr: a branch that changes the latest session note still takes the pull req
   }
 });
 
+test("pr: a branch with no merge-base with the default branch takes the last commit (feat-074)", () => {
+  const repo = prFixture();
+  try {
+    git(repo.root, "checkout", "-q", "--orphan", "feat/orphan");
+    commitAll(repo.root, "Start over from nothing");
+    const result = run(repo.root, "pr", [], repo.env);
+    assert.equal(result.exit, 0, result.output);
+    const create = repo.calls().find((call) => call.args[1] === "create");
+    assert.equal(create.args[7], "Start over from nothing", "the note on the branch is not used without a merge-base");
+  } finally {
+    repo.done();
+  }
+});
+
+test("pr: a harness in a subfolder of its git repository still finds the note its branch wrote (feat-074)", () => {
+  const outer = fixture();
+  const inner = progressFixture([], []);
+  const sub = path.join(outer, "sub");
+  cpSync(inner, sub, { recursive: true });
+  cleanup(inner);
+  const remote = `${outer}-origin.git`;
+  try {
+    spawnSync("git", ["init", "-q", "--bare", remote]);
+    git(outer, "init", "-q", "-b", "master");
+    git(outer, "config", "user.email", "test@example.com");
+    git(outer, "config", "user.name", "Test");
+    git(outer, "remote", "add", "origin", remote);
+    commitAll(outer, "base");
+    git(outer, "push", "-q", "origin", "master");
+    git(outer, "checkout", "-q", "-b", "feat/sub");
+    write(sub, "progress/001-2026-12-01.md", "### Session 001 — 2026-12-01 — Ship from a subfolder (feat-001)\n\n- Goal: ship it\n");
+    commitAll(outer, "work");
+    write(outer, "gh-stub.mjs", GH_STUB);
+    const env = { GH_BIN: path.join(outer, "gh-stub.mjs"), GH_LOG: path.join(outer, "gh.log"), GH_STATE: path.join(outer, "gh-state.json") };
+    const result = run(sub, "pr", [], env);
+    assert.equal(result.exit, 0, result.output);
+    const create = readFileSync(env.GH_LOG, "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((call) => call.args[1] === "create");
+    assert.equal(create.args[7], "Ship from a subfolder (feat-001)");
+  } finally {
+    cleanup(outer);
+    rmSync(remote, { recursive: true, force: true });
+  }
+});
+
 test("lint:autonomy and the brief: shipped default valid, bad values and dropped safety stops rejected (feat-065)", () => {
   const root = progressFixture([], []);
   try {

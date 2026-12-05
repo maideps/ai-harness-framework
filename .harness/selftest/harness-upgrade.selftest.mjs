@@ -760,9 +760,11 @@ test("harness-upgrade: an instance entry the framework does not classify moves t
   const root = adopter();
   const manifestPath = path.join(root, ".harness/manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  manifest.instance = ["README.md", "SECURITY.md", "GONE.md"];
+  // skills/ours/ sits under the framework's core folder skills/: already classified, never moved.
+  manifest.instance = ["README.md", "SECURITY.md", "GONE.md", "skills/ours/"];
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   write(root, "SECURITY.md", "# Our security policy\n");
+  write(root, "skills/ours/SKILL.md", "# ours\n");
   try {
     const report = upgrade(root);
     const ours = JSON.parse(harnessFile(".harness/manifest.json"));
@@ -782,9 +784,12 @@ test("harness-upgrade: an instance entry the framework does not classify moves t
   writeFileSync(path.join(cliRoot, ".harness/manifest.json"), JSON.stringify(cliManifest));
   write(cliRoot, "SECURITY.md", "# Ours\n");
   try {
-    const result = runUpgrade(cliRoot);
+    let result = runUpgrade(cliRoot, "--dry-run");
+    assert.match(result.output, /Would move to productRoots[^\n]*\n {4}SECURITY\.md/);
+    result = runUpgrade(cliRoot);
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /Moved to productRoots[^\n]*\n {4}SECURITY\.md/);
+    assert.match(result.output, /manifest\.json classification \(tests\/ and the files listed below added to productRoots\)/);
   } finally {
     rmSync(cliRoot, { recursive: true, force: true });
   }
@@ -801,7 +806,12 @@ test("harness-upgrade --apply-scripts: adds the missing harness commands and mak
     const targets = missingMakeTargets(root);
     assert.ok(scripts.length > 0 && targets.length > 0, "the fixture lacks harness commands");
 
-    let result = runUpgrade(root, "--dry-run", "--apply-scripts");
+    let result = runUpgrade(root);
+    assert.match(result.output, /add them to package\.json "scripts" \(or rerun with --apply-scripts to add them\)/);
+    assert.match(result.output, /add them to your Makefile \(or rerun with --apply-scripts to add them\)/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg, "without the flag nothing is added");
+
+    result = runUpgrade(root, "--dry-run", "--apply-scripts");
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /Would add harness commands to package\.json:/);
     assert.match(result.output, /Would add make targets to your Makefile:/);
@@ -850,12 +860,64 @@ test("harness-upgrade: a package.json that would not round-trip is left alone an
   write(root, "package.json", pkg);
   try {
     let result = runUpgrade(root);
-    assert.match(result.output, /add them to package\.json "scripts" \(or rerun with --apply-scripts to add them\)/);
+    assert.match(result.output, /add them to package\.json "scripts":/);
+    assert.doesNotMatch(result.output, /package\.json "scripts" \(or rerun with --apply-scripts/, "no hint the flag could not act on");
     result = runUpgrade(root, "--apply-scripts");
     assert.equal(result.exit, 0, result.output);
     assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), pkg);
     assert.match(result.output, /not added: package\.json is formatted in a way the upgrade would change/);
     assert.match(result.output, /^ {4}"activate": "node scripts\/framework-check\.mjs activate",$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade --apply-scripts: creates a missing scripts object; a package.json with mixed line endings is left alone (feat-074)", () => {
+  let root = adopter();
+  write(root, "package.json", `{\n  "name": "adopter"\n}\n`);
+  try {
+    upgrade(root, { applyScripts: true });
+    const scripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts;
+    assert.equal(scripts.activate, "node scripts/framework-check.mjs activate");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  root = adopter();
+  const mixed = `{\r\n  "name": "adopter",\n  "scripts": {}\r\n}\n`;
+  write(root, "package.json", mixed);
+  try {
+    const report = upgrade(root, { applyScripts: true });
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), mixed);
+    assert.equal(report.scriptsNotAdded, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade --apply-scripts: a Makefile keeps its own bytes; continued .PHONY, multi-target rules and includes are respected (feat-074)", () => {
+  let root = adopter();
+  // A continued .PHONY, a multi-target rule, mixed line endings and trailing blank lines.
+  const makefile = ".PHONY: lint \\\n\ttest\r\n\r\nlint test:\n\t@npm run $@\r\n\n\n";
+  write(root, "Makefile", makefile);
+  try {
+    const targets = missingMakeTargets(root);
+    assert.ok(!targets.some(({ target }) => target === "lint" || target === "test"), "lint and test are defined by the multi-target rule");
+    upgrade(root, { applyScripts: true });
+    const mk = readFileSync(path.join(root, "Makefile"), "utf8");
+    const names = targets.map(({ target }) => target).join(" ");
+    assert.ok(mk.startsWith(`.PHONY: lint \\\n\ttest ${names}\r\n\r\nlint test:\n\t@npm run $@\r\n\n\n`), JSON.stringify(mk.slice(0, 200)));
+    assert.ok(mk.includes(`\n${targets[0].block}\n`), "new lines take the file's first line ending, LF here");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  root = adopter();
+  const included = "include harness.mk\n\nlint:\n\t@npm run lint\n";
+  write(root, "Makefile", included);
+  try {
+    const result = runUpgrade(root, "--apply-scripts");
+    assert.equal(result.exit, 0, result.output);
+    assert.equal(readFileSync(path.join(root, "Makefile"), "utf8"), included);
+    assert.match(result.output, /New make targets — not added: your Makefile includes other files/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

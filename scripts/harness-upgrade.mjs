@@ -189,9 +189,11 @@ function upgradeManifest(root, { dryRun = false } = {}) {
   }
   const productRoots = new Set(Array.isArray(merged.productRoots) ? merged.productRoots : []);
   productRoots.add("tests/");
-  const classified = new Set([...(ours.core ?? []), ...(ours.instance ?? []), ...(ours.templates ?? []).map((entry) => entry?.to)]);
+  // An entry is covered when a list names it, or names a folder (ending in /) that holds it.
+  const covers = (list, entry) => list.some((item) => typeof item === "string" && (item === entry || (item.endsWith("/") && entry.startsWith(item))));
+  const classified = [...(ours.core ?? []), ...(ours.instance ?? []), ...(ours.templates ?? []).map((entry) => entry?.to)];
   const kept = (Array.isArray(theirs.instance) ? theirs.instance : [])
-    .filter((entry) => typeof entry === "string" && !classified.has(entry) && !productRoots.has(entry) && existsSync(path.join(root, entry)));
+    .filter((entry) => typeof entry === "string" && !covers(classified, entry) && !covers([...productRoots], entry) && existsSync(path.join(root, entry)));
   for (const entry of kept) productRoots.add(entry);
   merged.productRoots = [...productRoots];
   const text = `${JSON.stringify(merged, null, 2)}\n`;
@@ -259,7 +261,10 @@ export function missingMakeTargets(root, harnessRoot = HARNESS_ROOT) {
   const ours = read(path.join(harnessRoot, "Makefile"));
   const theirs = read(path.join(root, "Makefile"));
   if (!ours || theirs === null) return [];
-  const defined = new Set([...theirs.matchAll(/^([A-Za-z][\w-]*):/gm)].map((match) => match[1]));
+  // Every target of a rule line, multi-target (`lint test:`) and double-colon ones included, so a
+  // target the adopter has is never appended again now that --apply-scripts writes these (feat-074).
+  // `X := y` and `X ::= y` are assignments, not rules.
+  const defined = new Set([...theirs.matchAll(/^([A-Za-z][\w\- \t]*?)[ \t]*:{1,2}(?![:=])/gm)].flatMap((match) => match[1].trim().split(/[ \t]+/)));
   const lines = ours.split("\n");
   const missing = [];
   lines.forEach((line, index) => {
@@ -278,36 +283,46 @@ export function missingMakeTargets(root, harnessRoot = HARNESS_ROOT) {
 // Pasting ten scripts and eleven make targets by hand is what an upgrade asked of ai-agentops.
 // When asked, the upgrade adds them itself: new names only, nothing existing is changed.
 
-// package.json with the scripts added after the adopter's own, or null when printing the parsed
-// file back would change anything else (its indentation, key spacing, one-line objects).
+// package.json with the scripts added after the adopter's own (a `scripts` object created when
+// there is none), or null when printing the parsed file back, with its first line ending, would
+// change any byte: other indentation, key spacing, one-line objects, mixed line endings.
 function addHarnessScriptsText(text, missing) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const normalized = text.replace(/\r\n/g, "\n");
-  const indent = /^([ \t]+)"/m.exec(normalized)?.[1] ?? "  ";
+  const eol = /\r?\n/.exec(text)?.[0] ?? "\n";
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
   let data;
   try {
-    data = JSON.parse(normalized);
+    data = JSON.parse(text);
   } catch {
     return null;
   }
-  const trailing = normalized.endsWith("\n") ? "\n" : "";
-  if (`${JSON.stringify(data, null, indent)}${trailing}` !== normalized || !data.scripts || typeof data.scripts !== "object") return null;
+  const print = (value) => `${JSON.stringify(value, null, indent)}${text.endsWith("\n") ? "\n" : ""}`.replace(/\n/g, eol);
+  if (!data || typeof data !== "object" || Array.isArray(data) || print(data) !== text) return null;
+  data.scripts ??= {};
+  if (typeof data.scripts !== "object" || Array.isArray(data.scripts)) return null;
   for (const { name, command } of missing) data.scripts[name] ??= command;
-  return `${JSON.stringify(data, null, indent)}${trailing}`.replace(/\n/g, eol);
+  return print(data);
 }
 
-// The Makefile with each missing block appended and its target added to the first .PHONY line.
+// The Makefile with each missing block appended and its target added to the first .PHONY rule,
+// after its last continuation line. The adopter's text is otherwise kept byte for byte; the new
+// lines take its first line ending.
 function addMakeTargetsText(text, missing) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = text.replace(/\r\n/g, "\n").replace(/\n*$/, "").split("\n");
-  const phony = lines.findIndex((line) => line.startsWith(".PHONY:"));
-  if (phony !== -1) {
-    const listed = new Set(lines[phony].slice(".PHONY:".length).trim().split(/\s+/));
+  const eol = /\r?\n/.exec(text)?.[0] ?? "\n";
+  let out = text;
+  const phony = /^\.PHONY:(?:[^\r\n]*\\\r?\n)*[^\r\n]*/m.exec(out);
+  if (phony) {
+    const listed = new Set(phony[0].slice(".PHONY:".length).replace(/\\\r?\n/g, " ").trim().split(/\s+/));
     const names = missing.map(({ target }) => target).filter((target) => !listed.has(target));
-    if (names.length > 0) lines[phony] = `${lines[phony].trimEnd()} ${names.join(" ")}`;
+    const end = phony.index + phony[0].length;
+    if (names.length > 0) out = `${out.slice(0, end).replace(/[ \t]+$/, "")} ${names.join(" ")}${out.slice(end)}`;
   }
-  return [...lines, "", missing.map(({ block }) => block).join("\n\n"), ""].join("\n").replace(/\n/g, eol);
+  if (out.length > 0 && !out.endsWith("\n")) out += eol;
+  return `${out}${eol}${missing.map(({ block }) => block).join("\n\n").replace(/\n/g, eol)}${eol}`;
 }
+
+// A Makefile that includes other files may define targets this upgrade cannot see, and an
+// appended block would override them, so its targets are printed, never added (feat-074).
+const includesOtherFiles = (text) => /^-?s?include[ \t]/m.test(text);
 
 // Since feat-040 the full check runs the architecture rules right after lint. package.json and
 // the Makefile are adopter-owned, so an existing adopter's check keeps its old chain: report
@@ -471,10 +486,14 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   const checkFull = planCheckFullMigration(root);
   const editsPackageJson = applyScripts && checkFull?.kind === "apply";
   // check-full is the feat-062 migration's whenever that applies: one instruction, not two.
-  const scriptsToAdd = applyScripts ? missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && checkFull)) : [];
+  const scriptCandidates = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && checkFull));
   const packageText = existsSync(path.join(root, "package.json")) ? readFileSync(path.join(root, "package.json"), "utf8") : null;
-  const scriptsAddable = scriptsToAdd.length > 0 && packageText !== null && addHarnessScriptsText(packageText, scriptsToAdd) !== null;
-  const targetsToAdd = applyScripts ? missingMakeTargets(root) : [];
+  const scriptsAddable = scriptCandidates.length > 0 && packageText !== null && addHarnessScriptsText(packageText, scriptCandidates) !== null;
+  const scriptsToAdd = applyScripts && scriptsAddable ? scriptCandidates : [];
+  const targetCandidates = missingMakeTargets(root);
+  const makefileText = existsSync(path.join(root, "Makefile")) ? readFileSync(path.join(root, "Makefile"), "utf8") : "";
+  const targetsAddable = targetCandidates.length > 0 && !includesOtherFiles(makefileText);
+  const targetsToAdd = applyScripts && targetsAddable ? targetCandidates : [];
   // The files the upgrade creates go into the backup as absent ones, so a restore removes
   // them (#111).
   // Claude Code wrappers for the shipped skills follow the harness (feat-071). The adopter's own
@@ -494,7 +513,7 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
         HARNESS_ROOT,
         [
           ...report.migrated.map(({ from }) => from),
-          ...(editsPackageJson || scriptsAddable ? ["package.json"] : []),
+          ...(editsPackageJson || scriptsToAdd.length > 0 ? ["package.json"] : []),
           ...(targetsToAdd.length > 0 ? ["Makefile"] : []),
           ...toCreate,
           ...wrapperWrites.map((item) => item.file),
@@ -519,7 +538,9 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   report.skillsSyncNeeded = planSkillWrappers(root, skillNames(root), { prune: true })
     .some((item) => item.action !== "clash" && !shippedNames.includes(item.name));
   const manifestUpgrade = upgradeManifest(root, { dryRun });
-  if (manifestUpgrade.changed) report.overwritten.push(".harness/manifest.json classification (tests/ added to productRoots)");
+  if (manifestUpgrade.changed) {
+    report.overwritten.push(`.harness/manifest.json classification (tests/${manifestUpgrade.kept.length > 0 ? " and the files listed below" : ""} added to productRoots)`);
+  }
   report.keptInProductRoots = manifestUpgrade.kept;
   report.created = createMissingInstanceFiles(root, adopterManifest, { dryRun });
   for (const folder of GITKEEP_FOLDERS) {
@@ -540,8 +561,13 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
     }
   }
   report.addedScripts = [];
-  report.scriptsNotAdded = scriptsToAdd.length > 0 && !scriptsAddable;
-  if (scriptsAddable) {
+  // Why a listed command or target is not added: the flag was not given, or its file is not one
+  // the upgrade can edit safely. The report says which, so its hint is never one that adds nothing.
+  report.scriptsAddable = scriptsAddable;
+  report.scriptsNotAdded = applyScripts && scriptCandidates.length > 0 && !scriptsAddable;
+  report.targetsAddable = targetsAddable;
+  report.targetsNotAdded = applyScripts && targetCandidates.length > 0 && !targetsAddable;
+  if (scriptsToAdd.length > 0) {
     const file = path.join(root, "package.json");
     const edited = dryRun ? "" : addHarnessScriptsText(readFileSync(file, "utf8"), scriptsToAdd);
     if (edited === null) {
@@ -636,7 +662,7 @@ function main() {
   console.log("  Never overwritten (adopter-owned):");
   for (const surface of report.preserved) console.log(`    ${surface}`);
   if (report.keptInProductRoots.length > 0) {
-    console.log("  Moved to productRoots (your own files, which the framework's instance list does not name):");
+    console.log(`  ${dryRun ? "Would move" : "Moved"} to productRoots (your own files, which the framework's instance list does not name):`);
     for (const entry of report.keptInProductRoots) console.log(`    ${entry}`);
   }
   if (report.addedScripts.length > 0) {
@@ -648,15 +674,17 @@ function main() {
     console.log(`    ${report.addedMakeTargets.map(({ target }) => target).join(" ")}`);
   }
   if (report.missingScripts.length > 0) {
-    console.log(
-      report.scriptsNotAdded
-        ? "  New harness commands — not added: package.json is formatted in a way the upgrade would change. Add them to \"scripts\":"
-        : "  New harness commands — add them to package.json \"scripts\" (or rerun with --apply-scripts to add them):",
-    );
+    let header = "  New harness commands — add them to package.json \"scripts\":";
+    if (report.scriptsNotAdded) header = "  New harness commands — not added: package.json is formatted in a way the upgrade would change. Add them to \"scripts\":";
+    else if (report.scriptsAddable) header = "  New harness commands — add them to package.json \"scripts\" (or rerun with --apply-scripts to add them):";
+    console.log(header);
     for (const { name, command } of report.missingScripts) console.log(`    "${name}": "${command}",`);
   }
   if (report.missingMakeTargets.length > 0) {
-    console.log("  New make targets — add them to your Makefile (or rerun with --apply-scripts to add them):");
+    let header = "  New make targets — add them to your Makefile:";
+    if (report.targetsNotAdded) header = "  New make targets — not added: your Makefile includes other files, so the upgrade cannot tell which targets it already has. Add those it lacks:";
+    else if (report.targetsAddable) header = "  New make targets — add them to your Makefile (or rerun with --apply-scripts to add them):";
+    console.log(header);
     for (const { block } of report.missingMakeTargets) {
       console.log("");
       for (const line of block.split("\n")) console.log(`    ${line}`);
