@@ -1922,6 +1922,30 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-074",
+      "name": "Upgrades keep the adopter's classified files and add new commands; pr describes its own branch",
+      "behavior": "Three defects found by upgrading a real adopter (ai-agentops) are fixed. (1) harness-upgrade still takes the manifest's instance list from the framework, but an entry of the adopter's instance list that the framework's manifest does not classify (not in its core, instance or template targets) and that exists in the adopter is moved to productRoots instead of being dropped, and the upgrade report names each one; an entry whose path does not exist is dropped as before. (2) With --apply-scripts, harness-upgrade also adds every harness command the adopter's package.json lacks (the ones it reports today) to its scripts, and every harness make target its Makefile lacks (the block it reports today, appended at the end, the name added to the first .PHONY line); existing scripts and targets are never changed, line endings are kept, both files are backed up first, and --dry-run says what it would add. When package.json would not survive a parse-and-print round trip unchanged, it is not edited and the commands are printed as today. Without --apply-scripts the report still prints them and says that rerunning with --apply-scripts adds them. (3) npm run pr takes the pull request's title and body from the latest session note only when the branch added or changed that note since its merge-base with the default branch; otherwise the title is the subject of the branch's oldest non-merge commit and the body lists every non-merge commit's subject, oldest first. Without a merge-base it uses the last commit, as today. docs/USAGE.md and its template, DECISIONS.md and the README say so.",
+      "verification": "Upgrade tests: an adopter instance entry the framework does not classify and that exists moves to productRoots and is reported, a missing one is dropped, the framework's instance list is unchanged; --apply-scripts adds the missing scripts and make targets, keeps existing ones and CRLF line endings, backs up both files, and --dry-run writes nothing; a package.json that does not round-trip is left alone and the commands are printed. pr tests: a branch that adds a session note still uses it; a branch with no note change takes the oldest commit's subject as title and lists the commit subjects; the existing pr tests still pass. npm run check passes; verify-feature runs on a committed tree.",
+      "dependencies": [],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
