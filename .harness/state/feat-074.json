@@ -1,0 +1,31 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them, and what does each one mean here?",
+      "answer": "'Classify' means appearing in the framework manifest's core, instance or templates[].to; a directory entry (ending in /) matches the same string. 'Exists in the adopter' means the path exists under the adopter root (file or directory). 'Harness command the package.json lacks' is exactly missingHarnessScripts (a node scripts/ command or check-full, by name). 'Harness make target the Makefile lacks' is exactly missingMakeTargets with its block. 'Round trip' means JSON.stringify(JSON.parse(text), null, indent) plus the trailing newline, compared with the text after CRLF is turned into LF, with indent read from the first indented line. 'Merge-base with the default branch' is findDefaultBase (origin/HEAD, origin/master, origin/main, master, main). The 'latest session note' is the one pullRequestText reads today, the last of progressSessions().",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Which inputs and edge cases does the behavior not cover (empty, missing, duplicate, very large, other platforms)?",
+      "answer": "An instance entry already in productRoots is not added twice. An adopter without a Makefile or package.json gets nothing added to the missing file, as missing* already return []. A Makefile with no .PHONY line gets the blocks appended without a .PHONY edit. check-full is left to the existing feat-062 migration when it applies, so it is never added twice. A Makefile or package.json with CRLF keeps CRLF. pr on a branch with no commits since the merge-base falls back to the last commit. Merge commits are skipped because their subjects describe the merge, not the change.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "What happens on each error case: what is reported, and what is left unchanged?",
+      "answer": "A package.json that does not parse already makes missingHarnessScripts return []; nothing is added and nothing is printed for it. One that parses but does not round-trip is left byte-for-byte and the commands are printed with the line saying they were not added because the file's formatting would change. The backup is taken before any edit, so harness-backup restore undoes it. A git failure in pr while reading the branch's diff or log falls back to the last commit.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Which files and docs will the change touch, and which must stay untouched?",
+      "answer": "scripts/harness-upgrade.mjs (upgradeManifest, upgrade, the report in main), scripts/framework-check.mjs (pullRequestText only), .harness/selftest/harness-upgrade.selftest.mjs and the pr tests in .harness/selftest/framework-check.selftest.mjs, docs/USAGE.md and templates/docs/USAGE.md, DECISIONS.md (one new decision: the upgrade may add, never change, entries in package.json and the Makefile when asked), README.md, and the session bookkeeping. create-harness, the adoption matrix and every other command stay untouched.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "Sentences (1) to (3) each have tests the verification names. The docs sentence is read, not tested: lint checks that the commands the docs name exist, and the fresh-context review reads the wording.",
+      "source": "feature_list.json"
+    }
+  ]
+}
