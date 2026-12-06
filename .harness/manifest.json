@@ -102,7 +102,9 @@
     "tests/",
     "evals/",
     ".github/workflows/publish.yml",
-    "repo-completion-plan.md"
+    "repo-completion-plan.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md"
   ],
   "optionalComponents": [
     {
