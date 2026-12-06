@@ -422,6 +422,7 @@ Adoption steps:
 4. Add your product directories to `productRoots` in `.harness/manifest.json` (a new adopter starts with an empty list).
 5. Add project-specific architecture rules to `.harness/arch-rules.json` as your codebase grows.
 6. Run `./init.sh`, then `npm run check` — you are now on the harness.
+   `init.sh`, the shell shims and the git hooks must be committed as executable, or `./init.sh` fails with "Permission denied" in a Linux or macOS clone. Git for Windows does not record the bit (`core.fileMode=false`), so in a git repository `create-harness` stages the ones it placed with `git add --chmod=+x`, and outside one it prints that command to run after `git init`. When you copy the files by hand, run it yourself before the first commit, or run the scripts through `bash` (`bash ./init.sh`) (#142).
 
 Customization points (from the manifest):
 

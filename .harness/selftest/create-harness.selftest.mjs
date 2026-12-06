@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 
-import { adopt, copyCore, HARNESS_ROOT, placeTemplates } from "../../scripts/create-harness.mjs";
+import { adopt, copyCore, EXECUTABLE_FILES, HARNESS_ROOT, placeTemplates } from "../../scripts/create-harness.mjs";
 
 function fixture(name) {
   return mkdtempSync(path.join(os.tmpdir(), `cw-create-harness-${name}-`));
@@ -540,4 +540,57 @@ test("create-harness: writes a Claude Code wrapper for every skill and never ove
   } finally {
     cleanup(root);
   }
+});
+
+// #142: on Windows (core.fileMode=false) an adopter's first commit recorded init.sh, the shims
+// and the hooks as 100644, so ./init.sh failed with "Permission denied" on Linux and macOS.
+const indexMode = (root, file) => spawnSync("git", ["ls-files", "-s", "--", file], { cwd: root, encoding: "utf8" }).stdout.split(" ")[0];
+
+test("adopt: in a git repository the files the harness runs directly are staged as 100755, on any OS (#142)", () => {
+  const root = fixture("exec-bit");
+  try {
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+    // Git for Windows' default, set everywhere so the test sees what a Windows adopter sees.
+    spawnSync("git", ["config", "core.fileMode", "false"], { cwd: root });
+    const result = adopt(root, { skipExisting: true });
+    assert.equal(result.executablesStaged, true);
+    assert.deepEqual(result.executables, EXECUTABLE_FILES);
+    for (const file of EXECUTABLE_FILES) assert.equal(indexMode(root, file), "100755", file);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("adopt: a file the target already had is not staged; outside git the next steps print the command (#142)", () => {
+  const repo = fixture("exec-bit-existing");
+  const plain = fixture("exec-bit-plain");
+  try {
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+    writeFileSync(path.join(repo, "init.sh"), "#!/usr/bin/env bash\necho mine\n", "utf8");
+    const result = adopt(repo, { skipExisting: true });
+    assert.ok(!result.executables.includes("init.sh"));
+    assert.equal(indexMode(repo, "init.sh"), "", "the adopter's own init.sh stays unstaged");
+    assert.equal(indexMode(repo, "scripts/check-arch.sh"), "100755");
+
+    const output = cli(plain, plain);
+    assert.equal(output.status, 0, output.stderr);
+    assert.doesNotMatch(output.stdout, /Staged with the executable bit/);
+    assert.match(output.stdout, /git add --chmod=\+x -- init\.sh scripts\/check-arch\.sh .*scripts\/hooks\/pre-push/);
+  } finally {
+    cleanup(repo);
+    cleanup(plain);
+  }
+});
+
+// In an adopter (selftest --full) git lists the adopter's own files, so only the framework's
+// own repository, marked by frameworkRepository in its manifest, can compare.
+test("EXECUTABLE_FILES is exactly the set of files the framework repository tracks as 100755 (#142)", (t) => {
+  const manifest = JSON.parse(readFileSync(path.join(HARNESS_ROOT, ".harness", "manifest.json"), "utf8"));
+  const listed = spawnSync("git", ["ls-files", "-s"], { cwd: HARNESS_ROOT, encoding: "utf8" });
+  if (manifest.frameworkRepository !== true || listed.status !== 0) {
+    t.skip("only the framework's own git checkout records the modes to compare");
+    return;
+  }
+  const executable = listed.stdout.split("\n").filter((line) => line.startsWith("100755 ")).map((line) => line.split("\t")[1]);
+  assert.deepEqual([...executable].sort(), [...EXECUTABLE_FILES].sort());
 });
