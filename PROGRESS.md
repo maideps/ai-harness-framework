@@ -142,4 +142,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 122 — 2026-12-03 — feat-072: run the plan unattended, one fresh session per feature](progress/122-2026-12-03.md)
 - [Session 123 — 2026-12-04 — feat-074: fixes found by upgrading a real adopter](progress/123-2026-12-04.md)
 - [Session 124 — 2026-12-05 — feat-075: a faster verification gate](progress/124-2026-12-05.md)
+- [Session 125 — 2026-12-06 — Contributing guide and code of conduct](progress/125-2026-12-06.md)
 <!-- END GENERATED PROGRESS -->

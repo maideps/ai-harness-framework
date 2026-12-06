@@ -281,6 +281,8 @@ make help           # all available commands; or: npm run help
 
 Prerequisites: Node.js ≥ 18 (the harness runtime: stack detection, verification layers, session traces, and every make target delegate to it); Make is optional, since `npm run <target>` mirrors every make target; Git Bash on Windows, only for `./init.sh` and the `scripts/*.sh` compatibility shims.
 
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md): how to find an issue, the path for documentation fixes, and the feature loop a code change goes through.
+
 ## Documentation
 
 - [Product Overview](docs/PRODUCT.md) — Purpose, user flows, and non-goals
@@ -292,6 +294,8 @@ Prerequisites: Node.js ≥ 18 (the harness runtime: stack detection, verificatio
 - [Quality Document](docs/quality-document.md) — Module quality ratings
 - [Decisions](DECISIONS.md) — Recorded architectural decisions
 - [Detailed Decision Records](docs/decisions/) — Expanded decision write-ups
+- [Contributing](CONTRIBUTING.md) — How to propose, build and land a change in this repository
+- [Code of Conduct](CODE_OF_CONDUCT.md) — How we expect people to treat each other here
 
 ## License
 
