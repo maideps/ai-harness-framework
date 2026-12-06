@@ -11,6 +11,7 @@
 //   node scripts/create-harness.mjs --help
 
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -18,12 +19,13 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateHarnessDocs } from "./harness-docs.mjs";
 import { skillNames } from "./harness-report.mjs";
 import { applySkillWrappers, planSkillWrappers } from "./skill-wrappers.mjs";
-import { detectRuntime, isUvProject } from "./stack-detect.mjs";
+import { detectRuntime, hasGradleBuild, isUvProject } from "./stack-detect.mjs";
 
 export const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -200,8 +202,8 @@ const STACK_FEATURES = {
 
 function stackFeature(root, runtime) {
   if (runtime === "jvm") {
-    const gradle = existsSync(path.join(root, "build.gradle")) || existsSync(path.join(root, "build.gradle.kts"));
-    return ["ghcr.io/devcontainers/features/java:1", gradle ? { installGradle: "true" } : { installMaven: "true" }];
+    // The same Gradle test as stack detection: a root settings.gradle(.kts) alone counts (#143).
+    return ["ghcr.io/devcontainers/features/java:1", hasGradleBuild(root) ? { installGradle: "true" } : { installMaven: "true" }];
   }
   return STACK_FEATURES[runtime] ?? null;
 }
@@ -236,10 +238,11 @@ function instantiateCiWorkflow(root, { wasFreshlyCreated }) {
   const version = existsSync(path.join(root, ".python-version"))
     ? "python-version-file: .python-version"
     : 'python-version: "3.12"';
+  // Pinned to commit SHAs like the shipped template, with the version as a comment (#144,
+  // arch-010).
   const steps = [
-    `      - uses: actions/setup-python@v5\n        with:\n          ${version}\n`,
-    // setup-uv's last floating major tag is v7; v8 onward publish only full versions (#95).
-    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@v7\n"] : []),
+    `      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0\n        with:\n          ${version}\n`,
+    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0\n"] : []),
   ].join("\n");
   const workflow = readFileSync(file, "utf8");
   writeFileSync(file, workflow.replace(CI_SETUP_STEP, `${steps}\n${CI_SETUP_STEP}`), "utf8");
@@ -258,12 +261,41 @@ function assertReadablePackageJson(root) {
   }
 }
 
+// Files the harness runs directly (./init.sh, the shell shims, the git hooks); 100755 in this
+// repository. Git for Windows (core.fileMode=false) records a copy as 100644, so an adopter's
+// first commit made ./init.sh fail with "Permission denied" on Linux and macOS (#142).
+export const EXECUTABLE_FILES = [
+  "init.sh",
+  "scripts/check-arch.sh",
+  "scripts/clean-state-check.sh",
+  "scripts/session-trace.sh",
+  "scripts/verify-feature.sh",
+  "scripts/hooks/commit-msg",
+  "scripts/hooks/pre-commit",
+  "scripts/hooks/pre-push",
+];
+
+// Sets the bit on the files this run placed: on disk, and in a git work tree also in the index
+// (git add --chmod=+x), whatever core.fileMode says. Files the target already had are left
+// alone, so an adopter's own edits are never staged. Outside a repository nothing is staged
+// and main() prints the command to run after git init.
+function markExecutables(root, placed) {
+  for (const file of placed) chmodSync(path.join(root, file), 0o755);
+  if (placed.length === 0) return false;
+  const inWorkTree = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
+  if (inWorkTree.status !== 0 || inWorkTree.stdout.trim() !== "true") return false;
+  return spawnSync("git", ["add", "--chmod=+x", "--", ...placed], { cwd: root, encoding: "utf8" }).status === 0;
+}
+
 // Full adoption: CORE + templates + runtime surfaces. `components` opts into optional
 // components (by name, e.g. "multi-repo"); omit it for a plain single-repo adopter.
 export function adopt(root, { skipExisting = false, components = [] } = {}) {
   if (skipExisting) assertReadablePackageJson(root);
   mkdirSync(root, { recursive: true });
+  const hadExecutable = new Set(EXECUTABLE_FILES.filter((file) => existsSync(path.join(root, file))));
   const core = copyCore(root, { skipExisting });
+  const executables = EXECUTABLE_FILES.filter((file) => !hadExecutable.has(file) && existsSync(path.join(root, file)));
+  const executablesStaged = markExecutables(root, executables);
   instantiatePackageJson(root, { wasFreshlyCreated: core.includes("package.json") });
   instantiateManifest(root, { wasFreshlyCreated: core.includes(".harness/manifest.json") });
   const templates = placeTemplates(root, { skipExisting, components });
@@ -278,6 +310,8 @@ export function adopt(root, { skipExisting = false, components = [] } = {}) {
   return {
     core,
     templates,
+    executables,
+    executablesStaged,
     skillWrappers: wrappers.map((item) => item.file),
     skillWrapperClashes: wrapperPlan.filter((item) => item.action === "clash").map((item) => item.file),
   };
@@ -338,6 +372,9 @@ function main() {
     console.log("  Kept, not written by npm run skills-sync but named like a skill (rename yours so Claude Code finds the skill; lint fails until then):");
     for (const file of result.skillWrapperClashes) console.log(`    ${file}`);
   }
+  if (result.executablesStaged) {
+    console.log(`  Staged with the executable bit (git add --chmod=+x), so they commit as 100755: ${result.executables.join(", ")}`);
+  }
   if (components.length > 0) console.log(`  Optional components activated: ${components.join(", ")}`);
   console.log("  Existing files were never overwritten.");
   console.log("  Rerun with --with <component> any time to activate one later — already-placed files are left alone.");
@@ -353,6 +390,10 @@ function main() {
   );
   console.log("  4. Run node scripts/framework-check.mjs progress-update after customizing feature declarations.");
   console.log("  5. Run ./init.sh, then npm run check.");
+  if (result.executables.length > 0 && !result.executablesStaged) {
+    // Not staged (no git repository yet): on Windows the first commit would record them 100644 (#142).
+    console.log(`  6. Before the first commit (after git init if this is not a repository yet), so these commit as executable: git add --chmod=+x -- ${result.executables.join(" ")}`);
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

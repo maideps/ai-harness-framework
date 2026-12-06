@@ -150,19 +150,22 @@ harness-audit:
 
 ## Upgrade backups (feat-012) — checksum-deduped, compressed, pinnable
 ## snapshots taken automatically before harness-upgrade overwrites CORE
-## surfaces. Operate on the current directory.
+## surfaces. Operate on the current directory, or on DIR when given (#145).
+## Usage: make backup-list [DIR=<repo-dir>]
 backup-list:
-	@node scripts/harness-backup.mjs list
+	@node scripts/harness-backup.mjs list $(DIR)
 
+## Usage: make backup-pin F=<backup-id> [DIR=<repo-dir>]
 backup-pin:
-	@node scripts/harness-backup.mjs pin $(F)
+	@node scripts/harness-backup.mjs pin $(F) $(DIR)
 
+## Usage: make backup-unpin F=<backup-id> [DIR=<repo-dir>]
 backup-unpin:
-	@node scripts/harness-backup.mjs unpin $(F)
+	@node scripts/harness-backup.mjs unpin $(F) $(DIR)
 
-## Usage: make backup-restore F=<backup-id|latest>
+## Usage: make backup-restore F=<backup-id|latest> [DIR=<repo-dir>]
 backup-restore:
-	@node scripts/harness-backup.mjs restore $(F)
+	@node scripts/harness-backup.mjs restore $(F) $(DIR)
 
 ## Observability tools (feat-007) — session reports and periodic sweep
 report:
