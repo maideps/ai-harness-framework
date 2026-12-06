@@ -1,6 +1,6 @@
 {
   "harness": "ai-harness-framework",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "schemaVersions": {
     "featureList": 2,
     "archRules": 1,
