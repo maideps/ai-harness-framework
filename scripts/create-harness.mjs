@@ -236,10 +236,11 @@ function instantiateCiWorkflow(root, { wasFreshlyCreated }) {
   const version = existsSync(path.join(root, ".python-version"))
     ? "python-version-file: .python-version"
     : 'python-version: "3.12"';
+  // Pinned to commit SHAs like the shipped template, with the version as a comment (#144,
+  // arch-010).
   const steps = [
-    `      - uses: actions/setup-python@v5\n        with:\n          ${version}\n`,
-    // setup-uv's last floating major tag is v7; v8 onward publish only full versions (#95).
-    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@v7\n"] : []),
+    `      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0\n        with:\n          ${version}\n`,
+    ...(isUvProject(root) ? ["      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0\n"] : []),
   ].join("\n");
   const workflow = readFileSync(file, "utf8");
   writeFileSync(file, workflow.replace(CI_SETUP_STEP, `${steps}\n${CI_SETUP_STEP}`), "utf8");

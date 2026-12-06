@@ -93,6 +93,19 @@
       "what": "A command string runs node -e with an unquoted script, such as node -e process.exit(3).",
       "why": "cmd.exe accepts the parentheses, but sh rejects them before running anything, so the whole command line fails. A feat-056 self-test passed on Windows and failed in Linux CI this way.",
       "fix": "Quote the script (node -e \"process.exit(3)\", escaped as needed) or move it into a small script file the command runs."
+    },
+    {
+      "id": "arch-010",
+      "kind": "forbid",
+      "description": "The CI that adopters receive pins every action to a commit SHA",
+      "pattern": "uses:\\s*[\\w.-]+/[\\w./-]+@(?![0-9a-f]{40}(?![0-9A-Za-z]))",
+      "paths": [
+        "templates/**",
+        "scripts/create-harness.mjs"
+      ],
+      "what": "A shipped workflow template, or a step create-harness inserts into one, uses an action by a tag or branch (actions/checkout@v4) instead of a full commit SHA.",
+      "why": "A tag can be moved, so a moved tag or a compromised third-party action would reach every adopter's CI (#144). This repository's own CI was pinned in #135.",
+      "fix": "Pin the action to the commit SHA of a release, with the version as a trailing comment: uses: actions/checkout@<40-hex sha> # v4.4.0."
     }
   ]
 }

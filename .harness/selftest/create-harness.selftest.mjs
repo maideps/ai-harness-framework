@@ -360,7 +360,8 @@ test("adopt: a python product's CI workflow sets up Python before the setup step
     writeFileSync(path.join(root, "pyproject.toml"), "", "utf8");
     adopt(root, { skipExisting: true });
     const workflow = ciWorkflowOf(root);
-    assert.match(workflow, /- uses: actions\/setup-python@v5\n\s+with:\n\s+python-version: "3\.12"\n/);
+    // Pinned to a commit SHA with the version as a comment, never a tag (#144, arch-010).
+    assert.match(workflow, /- uses: actions\/setup-python@[0-9a-f]{40} # v5\.\d+\.\d+\n\s+with:\n\s+python-version: "3\.12"\n/);
     assert.ok(workflow.indexOf("setup-node") < workflow.indexOf("setup-python"));
     assert.ok(workflow.indexOf("setup-python") < workflow.indexOf("npm run setup --if-present"));
   } finally {
@@ -388,7 +389,11 @@ test("adopt: uv Python products install uv before running project setup", () => 
     const workflow = ciWorkflowOf(root);
     assert.ok(workflow.indexOf("setup-python") < workflow.indexOf("setup-uv"));
     assert.ok(workflow.indexOf("setup-uv") < workflow.indexOf("npm run setup --if-present"));
-    assert.match(workflow, /astral-sh\/setup-uv@v7\n/);
+    assert.match(workflow, /astral-sh\/setup-uv@[0-9a-f]{40} # v7\.\d+\.\d+\n/);
+    // Every action in the workflow an adopter receives is SHA-pinned, the template's included.
+    const uses = workflow.match(/uses:\s*\S+/g) ?? [];
+    assert.ok(uses.length >= 4, uses.join(", "));
+    for (const step of uses) assert.match(step, /@[0-9a-f]{40}$/, step);
   } finally {
     cleanup(root);
   }
