@@ -39,7 +39,7 @@ export function detectRuntime(cwd = ".") {
 }
 
 // A multi-project Gradle build may keep only settings.gradle(.kts) at the root.
-function hasGradleBuild(cwd = ".") {
+export function hasGradleBuild(cwd = ".") {
   return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
     .some((file) => existsSync(path.join(cwd, file)));
 }

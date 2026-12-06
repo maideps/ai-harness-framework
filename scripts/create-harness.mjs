@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { generateHarnessDocs } from "./harness-docs.mjs";
 import { skillNames } from "./harness-report.mjs";
 import { applySkillWrappers, planSkillWrappers } from "./skill-wrappers.mjs";
-import { detectRuntime, isUvProject } from "./stack-detect.mjs";
+import { detectRuntime, hasGradleBuild, isUvProject } from "./stack-detect.mjs";
 
 export const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -200,8 +200,8 @@ const STACK_FEATURES = {
 
 function stackFeature(root, runtime) {
   if (runtime === "jvm") {
-    const gradle = existsSync(path.join(root, "build.gradle")) || existsSync(path.join(root, "build.gradle.kts"));
-    return ["ghcr.io/devcontainers/features/java:1", gradle ? { installGradle: "true" } : { installMaven: "true" }];
+    // The same Gradle test as stack detection: a root settings.gradle(.kts) alone counts (#143).
+    return ["ghcr.io/devcontainers/features/java:1", hasGradleBuild(root) ? { installGradle: "true" } : { installMaven: "true" }];
   }
   return STACK_FEATURES[runtime] ?? null;
 }

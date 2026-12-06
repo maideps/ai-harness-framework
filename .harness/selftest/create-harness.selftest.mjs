@@ -236,6 +236,9 @@ test("adopt: the devcontainer gets the toolchain feature of the product already 
     ["Cargo.toml", "ghcr.io/devcontainers/features/rust:1", {}],
     ["pom.xml", "ghcr.io/devcontainers/features/java:1", { installMaven: "true" }],
     ["build.gradle.kts", "ghcr.io/devcontainers/features/java:1", { installGradle: "true" }],
+    // A multi-project Gradle build with only settings.gradle(.kts) at the root (#143).
+    ["settings.gradle.kts", "ghcr.io/devcontainers/features/java:1", { installGradle: "true" }],
+    ["settings.gradle", "ghcr.io/devcontainers/features/java:1", { installGradle: "true" }],
     ["app.csproj", "ghcr.io/devcontainers/features/dotnet:2", {}],
   ];
   for (const [marker, feature, options] of cases) {
