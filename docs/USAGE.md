@@ -373,7 +373,7 @@ npm run backup-restore -- <id>             # or: npm run backup-restore -- lates
 
 Dedup: an upgrade that changes nothing skips creating a redundant backup (checksummed against the most recent one) — the overwrite still runs. Retention: the 5 most recent *unpinned* backups are kept; pinned backups are never pruned. Restore is per-file: a file that existed before the operation gets its content back; a file the operation created that didn't exist before is removed.
 
-Each command acts on the current directory's backups. Add a directory as the last argument to act on another one (`npm run backup-restore -- <id> <dir>`); the restore command `harness-upgrade` prints names the upgraded directory this way, so it works from the framework clone too (#126).
+Each command acts on the current directory's backups. Add a directory as the last argument to act on another one (`npm run backup-restore -- <id> <dir>`); the restore command `harness-upgrade` prints names the upgraded directory this way, so it works from the framework clone too (#126). The make forms take it as `DIR=`: `make backup-restore F=<id> DIR=<dir>` (#145).
 
 ## Reports and Sweeps
 

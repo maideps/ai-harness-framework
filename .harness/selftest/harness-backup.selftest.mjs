@@ -267,6 +267,45 @@ test("harness-backup CLI: list, pin and restore act on the repo-dir argument, no
   }
 });
 
+// #145: the make mirrors must pass DIR= through the same way. make may not be installed (it
+// is optional on Windows), so the test expands each target's recipe the way make would and
+// runs it from the framework root, where make runs it.
+const FRAMEWORK_ROOT = path.join(path.dirname(BACKUP_CLI), "..");
+
+function makeRecipe(target, vars) {
+  const lines = readFileSync(path.join(FRAMEWORK_ROOT, "Makefile"), "utf8").split(/\r?\n/);
+  const recipe = lines[lines.indexOf(`${target}:`) + 1];
+  assert.match(recipe ?? "", /^\t@node /, `${target} has a node recipe`);
+  return recipe.trim().replace(/^@/, "").split(/\s+/)
+    .map((token) => token.replace(/^\$\((\w+)\)$/, (_, name) => vars[name] ?? ""))
+    .filter(Boolean);
+}
+
+test("make backup-list, backup-pin, backup-unpin and backup-restore act on DIR, not the current directory (#145)", () => {
+  const harnessRoot = harnessFixture();
+  const root = adopterFixture();
+  const make = (target, vars) => {
+    const [, ...args] = makeRecipe(target, vars);
+    return spawnSync(process.execPath, args, { cwd: FRAMEWORK_ROOT, encoding: "utf8" });
+  };
+  write(root, "AGENTS.md", "before the upgrade\n");
+  try {
+    const backup = createBackup(root, SURFACES, harnessRoot);
+    write(root, "AGENTS.md", "after the upgrade\n");
+    assert.ok(make("backup-list", { DIR: root }).stdout.includes(backup.id), "list reads DIR's backups");
+    assert.equal(make("backup-pin", { F: backup.id, DIR: root }).status, 0);
+    assert.equal(listBackups(root)[0].pinned, true);
+    assert.equal(make("backup-unpin", { F: backup.id, DIR: root }).status, 0);
+    assert.equal(listBackups(root)[0].pinned, false);
+    const restored = make("backup-restore", { F: backup.id, DIR: root });
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(readFileSync(path.join(root, "AGENTS.md"), "utf8"), "before the upgrade\n");
+    assert.deepEqual(makeRecipe("backup-restore", { F: "latest" }).slice(-2), ["restore", "latest"], "without DIR it stays the current directory");
+  } finally {
+    cleanup(harnessRoot, root);
+  }
+});
+
 test("listBackups: returns an empty array when no backups exist yet", () => {
   const root = adopterFixture();
   try {
