@@ -151,10 +151,10 @@ function fillFeatureList(root) {
   writeFileSync(path.join(root, "feature_list.json"), `${JSON.stringify({ features: [feature] }, null, 2)}\n`, "utf8");
 }
 
-// The environment each cell's runner sees. ./init.sh runs the whole chain, e2e
-// included, with CW_INIT_SH=1, which turns lint's unfilled-docs check into a
-// warning; a cell must not inherit that, or it would stop proving that lint
-// fails on an unfilled doc (D-039, same rule as run() in the tests, D-032).
+// The environment each cell's runner sees. CW_INIT_SH=1, which ./init.sh sets,
+// makes layers warn or skip what they otherwise check; a cell must not inherit
+// it, or it would stop proving that lint fails on an unfilled doc (D-039, same
+// rule as run() in the tests, D-032).
 export function cellEnv(baseEnv = process.env) {
   const env = { ...baseEnv, CW_ADOPTION_CELL: "1" };
   delete env.CW_INIT_SH;

@@ -291,7 +291,7 @@ test("context-cost: prints AGENTS.md, the entry file, the brief, the latest note
     assert.deepEqual(parts.map((part) => part.label), [
       "AGENTS.md",
       "entry file (GEMINI.md)",
-      "session brief (framework-check.mjs brief)",
+      "session brief (node scripts/framework-check.mjs brief)",
       "latest session note (progress/002-2026-10-02.md)",
       "skills list (2 skills)",
     ]);

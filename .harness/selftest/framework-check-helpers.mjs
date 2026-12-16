@@ -30,9 +30,8 @@ export function write(root, rel, content) {
 }
 
 export function run(root, mode, args = [], env = {}, { unset = [] } = {}) {
-  // ./init.sh runs this suite with CW_INIT_SH=1 set, which turns lint's placeholder check
-  // into a warning. Drop it from the inherited environment so a test only sees it when it
-  // passes it explicitly; otherwise the #23 lint assertions pass alone but fail under init.sh.
+  // CW_INIT_SH=1, which ./init.sh sets, makes layers warn or skip what they otherwise check.
+  // Drop it from the inherited environment so a test only sees it when it passes it explicitly.
   // `unset` drops more inherited variables for the tests that depend on their absence.
   const inheritedEnv = { ...process.env };
   delete inheritedEnv.CW_INIT_SH;

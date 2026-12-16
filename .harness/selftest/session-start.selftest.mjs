@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { adopt, HARNESS_ROOT } from "../../scripts/create-harness.mjs";
@@ -94,6 +94,66 @@ test("verify-chain: a failing step prints the last 40 lines of its output, stops
     assert.ok(!tail.includes("  | line 50 of output"), "older lines stay in the log");
     assert.doesNotMatch(result.stdout, /npm run test|smoke test/, "later steps do not run");
     assert.ok(readFileSync(path.join(root, ".harness/logs/init/01-npm-run-lint.log"), "utf8").includes("line 1 of output"));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-chain: the log folder holds only this start's logs (feat-076)", () => {
+  const root = chainFixture({ lint: `console.log("[PASS] lint");`, test: `console.log("test");` });
+  const logs = () => readdirSync(path.join(root, ".harness/logs/init")).sort();
+  try {
+    assert.equal(chain(root).exit, 0);
+    assert.deepEqual(logs(), ["01-npm-run-lint.log", "02-npm-run-test.log", "03-harness-environment-smoke-test.log"]);
+    write(root, "lint.mjs", "process.exitCode = 1;\n");
+    assert.equal(chain(root).exit, 1);
+    assert.deepEqual(logs(), ["01-npm-run-lint.log"], "an earlier start's logs would read as results of this one");
+  } finally {
+    cleanup(root);
+  }
+});
+
+// A uv project, whose steps run without a shell. The stub uv is node itself under that name,
+// with a preload that answers before node looks for a script: exit 5 for pytest, 0 otherwise.
+function uvFixture() {
+  const root = fixture();
+  write(root, "pyproject.toml", "[project]\nname = \"x\"\n");
+  write(root, "uv.lock", "");
+  write(root, "bin/.keep", "");
+  write(root, "stub-uv.cjs", `if (require("path").basename(process.argv0, ".exe") === "uv") process.exit(process.argv.includes("pytest") ? 5 : 0);\n`);
+  write(root, ".harness/selftest/environment.smoke.mjs", `import { test } from "node:test";\ntest("smoke test ran", () => {});\n`);
+  return root;
+}
+const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+
+test("verify-chain: a command that cannot start is FAIL with the system's error (feat-076)", () => {
+  const root = uvFixture();
+  try {
+    const result = run(root, "verify-chain", [], { ...INIT, [pathKey]: path.join(root, "bin") }, { unset: UNSET });
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.stdout, /^uv run pytest -q … \[FAIL\]/m);
+    assert.match(result.stdout, /^ {2}\| uv: .*ENOENT/m);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("verify-chain: pytest collecting no tests (exit 5) is SKIP with its reason, and the chain goes on (feat-076, #97)", () => {
+  const root = uvFixture();
+  try {
+    if (process.platform === "win32") copyFileSync(process.execPath, path.join(root, "bin", "uv.exe"));
+    else symlinkSync(process.execPath, path.join(root, "bin", "uv"));
+    const env = {
+      ...INIT,
+      [pathKey]: `${path.join(root, "bin")}${path.delimiter}${process.env[pathKey] ?? ""}`,
+      NODE_OPTIONS: `--require "${path.join(root, "stub-uv.cjs").replace(/\\/g, "/")}"`,
+    };
+    const result = run(root, "verify-chain", [], env, { unset: UNSET });
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.stdout, /^uv run pytest -q … \[SKIP\]/m);
+    assert.match(result.stdout, /^ {2}\[SKIP\] pytest collected no tests — not verified$/m);
+    assert.match(result.stdout, /^uv run python -m compileall .* … \[PASS\]/m);
+    assert.match(result.stdout, /^harness environment smoke test … \[PASS\]/m);
   } finally {
     cleanup(root);
   }
@@ -211,9 +271,10 @@ test("lint: in the framework repository CLAUDE.md must import AGENTS.md and no e
     const manifestPath = path.join(root, ".harness/manifest.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     const lint = () => run(root, "lint", [], INIT).output;
-    const original = readFileSync(path.join(root, "CLAUDE.md"), "utf8");
-    const broken = original.replace(/^@AGENTS\.md$/m, "Read AGENTS.md.");
-    assert.notEqual(broken, original, "the shipped CLAUDE.md imports AGENTS.md");
+    // Written here, not read from the repository: an adopter may keep its own entry files.
+    const original = "# CLAUDE.md\n\n@AGENTS.md\n";
+    const broken = "# CLAUDE.md\n\nRead AGENTS.md.\n";
+    for (const file of ["GEMINI.md", "codex.md"]) writeFileSync(path.join(root, file), `# ${file}\n\nRead AGENTS.md.\n`, "utf8");
 
     writeFileSync(path.join(root, "CLAUDE.md"), broken, "utf8");
     assert.doesNotMatch(lint(), ENTRY_RULE, "an adopter may keep its own CLAUDE.md");
@@ -234,11 +295,15 @@ test("lint: in the framework repository CLAUDE.md must import AGENTS.md and no e
   }
 });
 
-// In an adopter (selftest --full) docs/ and README.md are its own files, which harness-upgrade
-// never rewrites, so only the framework repository checks them.
-test("no shipped file names an npm script for the brief, which does not exist (feat-076)", () => {
+// An adopter may add that script, and owns many of these files, so only the repository they
+// ship from checks them.
+test("no shipped file names an npm script for the brief, which does not exist (feat-076)", (t) => {
   const missing = ["npm run", "brief"].join(" ");
   const manifest = JSON.parse(readFileSync(path.join(HARNESS_ROOT, ".harness/manifest.json"), "utf8"));
+  if (manifest.frameworkRepository !== true) {
+    t.skip("only the framework repository ships these files");
+    return;
+  }
   assert.equal(JSON.parse(readFileSync(path.join(HARNESS_ROOT, "package.json"), "utf8")).scripts.brief, undefined);
   const hits = [];
   const visit = (rel) => {
@@ -253,7 +318,6 @@ test("no shipped file names an npm script for the brief, which does not exist (f
     }
     for (const name of entries) visit(`${rel}/${name}`);
   };
-  for (const rel of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "codex.md", "Makefile", "package.json", "init.sh", "scripts", "skills", "templates", ".harness/selftest"]) visit(rel);
-  if (manifest.frameworkRepository === true) for (const rel of ["README.md", "docs"]) visit(rel);
+  for (const rel of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "codex.md", "Makefile", "package.json", "init.sh", "scripts", "skills", "templates", ".harness/selftest", "README.md", "docs"]) visit(rel);
   assert.deepEqual(hits, []);
 });

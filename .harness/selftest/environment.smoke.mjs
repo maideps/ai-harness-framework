@@ -1,5 +1,5 @@
 // Environment smoke test (feat-063, D-072): what differs between machines and can break the
-// harness there, checked in a few seconds. ./init.sh runs it once per session in an adopter;
+// harness there, checked in a few seconds. ./init.sh runs it once per session;
 // `node scripts/framework-check.mjs selftest --full` runs it with the full suite. Everything
 // happens in temporary directories, so it runs the same here and in any adopter.
 import { test } from "node:test";

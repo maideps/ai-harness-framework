@@ -754,7 +754,7 @@ function startupParts() {
   const parts = [
     { label: "AGENTS.md", text: agents },
     { label: `entry file (${entry ? entry.file : "none"})`, text: entry?.text ?? "" },
-    { label: "session brief (framework-check.mjs brief)", text: sessionBrief({ lookupPullRequest: false }) },
+    { label: "session brief (node scripts/framework-check.mjs brief)", text: sessionBrief({ lookupPullRequest: false }) },
     { label: `latest session note (${latest ? `progress/${latest.filename}` : "none"})`, text: latest ? textOf(path.join("progress", latest.filename)) : "" },
     { label: `skills list (${skillLines.length} skills)`, text: skillLines.join(EOL) },
   ];
@@ -4626,6 +4626,8 @@ function runVerifyChain() {
     console.log("This is expected during initial harness setup.");
   }
   chain.push({ label: "harness environment smoke test", cmd: process.execPath, args: [process.argv[1], "selftest"] });
+  // Logs of an earlier start would read as results of steps this one never reached.
+  rmSync(".harness/logs/init", { recursive: true, force: true, maxRetries: 3 });
   const logDir = verificationLogDir("init");
   for (const [index, step] of chain.entries()) {
     const display = step.label ?? (step.args ? `${step.cmd} ${step.args.join(" ")}` : step.cmd);
