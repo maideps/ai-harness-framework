@@ -116,7 +116,7 @@ node ai-harness-framework/scripts/create-harness.mjs my-project
 cd my-project
 
 # 3. Describe your project in README.md, docs/PRODUCT.md and docs/quality-document.md.
-#    Verification fails while they still match the templates. That's on purpose.
+#    While they still match the templates, ./init.sh warns and npm run check fails. That's on purpose.
 
 # 4. Check that everything is wired up
 ./init.sh
@@ -272,7 +272,7 @@ To change the harness rather than use it, run its own checks from a clone of thi
 ```bash
 git clone https://github.com/maideps/ai-harness-framework.git
 cd ai-harness-framework
-./init.sh           # verify the environment is healthy
+./init.sh           # fast checks and an environment smoke test; names the full suites it leaves to the checks below
 make check          # verification scoped to the change; or: npm run check (make and npm forms are 1:1 mirrors)
 make check-full     # every layer, whatever changed; or: npm run check-full
 node scripts/framework-check.mjs selftest --full   # the full harness self-test suite

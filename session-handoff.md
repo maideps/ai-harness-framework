@@ -2,39 +2,38 @@
 
 ## Current Objective
 
-- Goal: make the verification gate faster without weakening it (feat-075).
-- Current status: feat-075 passed the gate with bound evidence on 2178e87. A fresh subagent reviewed it: 7 findings, 4 fixed in 55c8449, 3 accepted. The first gate run failed once on a test timeout under parallel load, which 2178e87 fixed. The PR is opened with npm run pr (auto-merge).
-- Branch / commit: `claude/suspicious-archimedes-4d72c6`
+- Goal: a fast, quiet session start with one reading list (feat-076).
+- Current status: feat-076 passed the gate with bound evidence on f32ede2. A fresh subagent reviewed it: 9 findings, 5 fixed in f32ede2, 4 accepted. The PR is opened with npm run pr (auto-merge).
+- Branch / commit: `feat/feat-076-session-start`
 
 ## Completed This Session
 
-- [x] framework-check.selftest.mjs split by area into eleven files plus framework-check-helpers.mjs; all 254 tests kept under the same names (260 with the new ones).
-- [x] `npm run e2e` runs the adoption matrix only when the branch touches adoption files; `--full`, `check -- --full`, `HARNESS_CHECK_FULL=1` and CI always run it; verify-feature keeps the scope (`HARNESS_CHECK_FULL=gate`, the human's decision, D-080).
-- [x] Changed-file lists use `--no-renames`, so a move out of templates/ or docs/ counts.
-- [x] Docs: D-080, USAGE (both copies), ARCHITECTURE, AGENTS.md, README, the quality document.
+- [x] `./init.sh` prints one line per step plus its SKIP and WARN lines; full output in `.harness/logs/init/`.
+- [x] In this repository a session start leaves the full self-tests, the matrix and the coverage gate to `npm run check`, the gate and CI, and says so.
+- [x] `./init.sh` completes in a freshly created project.
+- [x] `CLAUDE.md` imports `AGENTS.md`; `GEMINI.md` and `codex.md` point to it.
+- [x] Docs: D-081, USAGE (both copies), ARCHITECTURE, AGENTS.md, README, the quality document.
 
 ## Verification Evidence
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Layer 2 before/after | `npm run test` | PASS | 282 s before, 106 s alone and 126.5 s in the gate after |
-| Matrix | `npm run e2e -- --full` | PASS | 370 s before, 238 s after; the shipped self-test cell passes in an adopter |
-| Feature gate | `npm run verify-feature -- feat-075` | PASS | Bound on 2178e87; Layer 3 410 s with the matrix (the branch edits templates/) |
+| Session start before/after | `./init.sh` | PASS | 259 s and 102,425 characters before, 16.8 s and 2,545 after |
+| Feature gate | `npm run verify-feature -- feat-076` | PASS | Bound on f32ede2; Layer 3 415 s with the matrix (the branch edits templates/) |
 
 ## Files Changed
 
-- `scripts/framework-check.mjs`, `.harness/selftest/framework-check*.selftest.mjs`, `.harness/selftest/framework-check-helpers.mjs`, `.harness/reviews/feat-075.md`
+- `scripts/framework-check.mjs`, `init.sh`, `CLAUDE.md`, `GEMINI.md`, `codex.md`, `.harness/selftest/session-start.selftest.mjs` and other self-tests, `.harness/reviews/feat-076.md`
 - `DECISIONS.md`, `docs/USAGE.md`, `templates/docs/USAGE.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `docs/quality-document.md`
 
 ## Decisions Made
 
-- D-080: the self-tests run in parallel files; the adoption matrix runs only for adoption changes, also in verify-feature; CI and `--full` always run it.
+- D-081: one line per check at session start; the full suites wait for check, the gate and CI; AGENTS.md is the only reading list.
 
 ## Blockers / Risks
 
-- A runner change that breaks adopters is caught by CI's matrix, not the local gate.
-- The adoption list leaves out harness-backup, skill-wrappers, harness-docs, harness-report and `.harness/selftest/`, which the matrix also exercises; widening it is a redeclare for the human.
-- C: has about 3.7 GB free. Point TEMP/TMP at D: for the full check.
+- A test broken on `master` shows at the first `npm run check`, the gate or CI, not when a session starts here.
+- `ai-agentops` is running a five-feature trial of the harness (its `docs/harness-trial.md`): do not run `harness-upgrade` on it until the trial ends.
 
 ## Next Session Startup
 
@@ -44,4 +43,4 @@
 
 ## Recommended Next Step
 
-- The quality layer's coverage gate reruns the whole self-test suite (140 s), duplicating Layer 2. Measuring coverage inside the test layer would cut most of what is left of Layer 3; offer it to the human as an idea to shape.
+- Offer the human the next optimization to shape: enforcing must-hold rules with hooks or permissions, a shorter `AGENTS.md`, or one source for the guides kept in two copies. None is approved yet.
