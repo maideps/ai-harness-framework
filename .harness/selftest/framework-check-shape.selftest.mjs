@@ -291,14 +291,14 @@ test("context-cost: prints AGENTS.md, the entry file, the brief, the latest note
     assert.deepEqual(parts.map((part) => part.label), [
       "AGENTS.md",
       "entry file (GEMINI.md)",
-      "session brief (npm run brief)",
+      "session brief (node scripts/framework-check.mjs brief)",
       "latest session note (progress/002-2026-10-02.md)",
       "skills list (2 skills)",
     ]);
     assert.deepEqual(parts[0], { label: "AGENTS.md", chars: 400, tokens: 100 }, "CRLF counts as LF");
     assert.deepEqual(parts[1], { label: "entry file (GEMINI.md)", chars: 22, tokens: 6 }, "the largest file naming AGENTS.md, rounded up");
     const brief = run(root, "brief", [], NO_GIT(root));
-    assert.equal(parts[2].chars, brief.stdout.replace(/\r?\n$/, "").length, "the brief is measured as npm run brief prints it");
+    assert.equal(parts[2].chars, brief.stdout.replace(/\r?\n$/, "").length, "the brief is measured as the brief mode prints it");
     const note = "### Session 002 — 2026-10-02 — Session 002\n\n- Session notes.\n";
     assert.equal(parts[3].chars, note.length);
     const skills = "  alpha — Use alpha for a.\n  beta — Use beta for b.";

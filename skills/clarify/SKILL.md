@@ -10,7 +10,7 @@ A feature's `behavior` is the spec, but a spec written in one sitting leaves thi
 
 - Before `npm run activate -- <id>`: activate refuses a feature with no clarifications recorded
 - When a feature's behavior reads as obvious: record `none` if it really is, it costs one command
-- When `npm run brief` shows `clarifications: skipped` for the active feature
+- When `node scripts/framework-check.mjs brief` shows `clarifications: skipped` for the active feature
 
 ## Workflow
 

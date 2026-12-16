@@ -10,8 +10,10 @@ const read = (file) => readFileSync(path.join(ROOT, file), "utf8");
 test("agent startup instructions include project standards", () => {
   assert.match(read("AGENTS.md"), /Read project docs.*`docs\/STANDARDS\.md`/);
 
+  // The entry files send every agent to that one list instead of repeating it (feat-076).
   for (const file of ["CLAUDE.md", "GEMINI.md", "codex.md"]) {
-    assert.match(read(file), /## Startup[\s\S]*?Read docs\/STANDARDS\.md/);
+    assert.match(read(file), /## Startup\s[\s\S]*?Startup Workflow/, file);
+    assert.match(read(file), /AGENTS\.md/, file);
   }
 });
 

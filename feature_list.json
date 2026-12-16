@@ -1972,6 +1972,35 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-076",
+      "name": "Fast, quiet session start with one reading list",
+      "behavior": "./init.sh starts a session with a short summary instead of the full output of every check. Each verification step it runs prints one line with its result, its duration and the path of a log under .harness/logs/init/ that holds the full output, followed by every [SKIP] and [WARN] line the step printed, so nothing that did not run looks verified. A step that fails also prints the last 40 lines of its output, and ./init.sh exits non-zero as it does today. In the framework repository, ./init.sh runs the environment smoke test in place of the full self-test suite and does not run the adoption matrix: each reports [SKIP] with the reason and the command that runs it. npm run check, verify-feature and CI still run what they run today. In an adopter, ./init.sh runs the same checks as today; only its output changes. In a project freshly created by create-harness, ./init.sh completes, prints the session brief and exits 0 while README.md, docs/PRODUCT.md and docs/quality-document.md still match their templates: it warns about them, in lint and in arch-003, and npm run check and npm run check-arch still fail on them. CLAUDE.md, GEMINI.md and codex.md no longer list files to read: they point to AGENTS.md, whose Startup Workflow is the only reading list, and CLAUDE.md imports it with @AGENTS.md so Claude Code loads it without a separate read. No shipped text or command output names npm run brief, which does not exist: it names node scripts/framework-check.mjs brief.",
+      "verification": "New runner tests on fixture repositories: a passing step prints one line with its log path, and the log holds the full output; its [SKIP] and [WARN] lines appear in the summary; a failing step prints its last 40 lines and exits non-zero. In a framework fixture the chain reports [SKIP] for the full self-tests and the matrix, and npm run check in the same fixture still runs both; in an adopter fixture the chain runs the same steps as before. A create-harness test runs ./init.sh in a fresh project: exit 0, the brief is printed and the placeholder warnings are shown, while npm run check fails there. A lint test fails when CLAUDE.md lacks the @AGENTS.md import or when an entry file names feature_list.json or PROGRESS.md, and a test finds no npm run brief in the shipped files. Time and characters printed by ./init.sh in this repository before (259 s and 102425 characters, measured 2026-12-15) and after, recorded in the session note.",
+      "dependencies": [
+        "feat-037",
+        "feat-040",
+        "feat-063",
+        "feat-069"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }

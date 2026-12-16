@@ -1,0 +1,46 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-16T03:13:14.802Z\",\"commit\":\"f32ede2\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1794,\"log\":\".harness/logs/feat-076/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":141268,\"log\":\".harness/logs/feat-076/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":415100,\"log\":\".harness/logs/feat-076/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-076.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What is a verification step, and what does its one line say?",
+      "answer": "A step is one command of getVerifyChain() plus the environment smoke test that verify-chain runs last. A Node project with a check script has one step, npm run check, so its layers are in the log and only their [SKIP] and [WARN] lines reach the summary. The line gives the command, its result, its duration and its log path.",
+      "source": "scripts/stack-detect.mjs"
+    },
+    {
+      "question": "What result does a step get when it exits 0 but everything it printed was [SKIP]?",
+      "answer": "SKIP, by the rule verify-feature already uses for a layer: at least one [SKIP] line and no [PASS] or PASS: line. An exit code the step marks as nothing to verify (pytest's 5) also stays SKIP, with its reason.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What happens when a step fails or its command cannot start?",
+      "answer": "Its line says FAIL, its [SKIP] and [WARN] lines and the last 40 lines of its output are printed, later steps do not run, and verify-chain exits 1, as today. A command that cannot start is a FAIL that prints the system's error. The log keeps whatever the step wrote.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "How does the chain tell npm run check that it runs at session start, and can that leak into a gate?",
+      "answer": "init.sh already sets CW_INIT_SH=1 for verify-chain only. In the framework repository the test layer and e2e read it. verify-feature drops the variable from its layers' environment, so an exported CW_INIT_SH cannot make a gate skip the suite.",
+      "source": "init.sh"
+    },
+    {
+      "question": "Does the summary print on a documentation-only branch the same way?",
+      "answer": "npm run check already runs only lint there and reports every other step as [SKIP] with the reason, so those lines appear in the summary; the smoke test still runs, because it is its own step.",
+      "source": "docs/USAGE.md"
+    },
+    {
+      "question": "Does lint check the entry files in an adopter too?",
+      "answer": "No, only in the framework repository, where they ship from. create-harness leaves an adopter's existing CLAUDE.md in place, so failing lint on it would break adoption; harness-upgrade overwrites the shipped ones.",
+      "source": "docs/USAGE.md"
+    },
+    {
+      "question": "Which files change and which stay untouched?",
+      "answer": "Changed: init.sh comments, scripts/framework-check.mjs, the three entry files, the self-tests, AGENTS.md step 4, docs/USAGE.md and its template, docs/ARCHITECTURE.md, README.md, skills/clarify/SKILL.md, DECISIONS.md. Untouched: the check and check-full scripts, CI, getVerifyChain() and the checks an adopter runs.",
+      "source": "docs/ARCHITECTURE.md"
+    },
+    {
+      "question": "What checks the sentence about npm run check, verify-feature and CI, which the verification does not name?",
+      "answer": "The framework fixture test, where npm run check still runs the full suite and the stub matrix; a gate test with CW_INIT_SH exported; and the pull request's own CI run.",
+      "source": ".harness/selftest/framework-check.selftest.mjs"
+    }
+  ]
+}
