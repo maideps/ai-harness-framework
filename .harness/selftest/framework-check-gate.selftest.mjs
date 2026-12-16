@@ -593,6 +593,25 @@ test("evidence-check: --base selects the base; an unknown base or none found fai
   }
 });
 
+test("verify-feature: an exported CW_INIT_SH does not reach the layers, which would skip what a session start skips (feat-076)", () => {
+  const root = scopeFixture();
+  try {
+    const declarations = JSON.parse(readFileSync(path.join(root, "feature_list.json"), "utf8"));
+    declarations.features[0].layers = [{ label: "Layer 1: Env", cmd: "node env.js" }];
+    write(root, "env.js", "console.log('[PASS] init=' + process.env.CW_INIT_SH);\n");
+    write(root, "feature_list.json", `${JSON.stringify(declarations, null, 2)}\n`);
+    commitAll(root, "print the variable");
+    write(root, ".harness/reviews/feat-001.md", "Reviewer: subagent\n\n## Findings\n\nnone\n");
+    const result = run(root, "verify-feature", ["feat-001"], { CW_INIT_SH: "1" });
+    assert.equal(result.exit, 0, result.output);
+    const logDir = path.join(root, ".harness", "logs", "feat-001");
+    const log = readdirSync(logDir).map((file) => readFileSync(path.join(logDir, file), "utf8")).join("\n");
+    assert.match(log, /init=undefined/);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("verify-feature: a Layer 3 of npm run check runs every step even on a docs-only change (feat-056)", () => {
   const root = scopeFixture();
   try {

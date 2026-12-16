@@ -545,6 +545,22 @@ function ensureAgentsLoadSkillsByCommand() {
   pass("AGENTS.md tells agents to load skills with npm run skill");
 }
 
+// AGENTS.md's Startup Workflow is the only reading list; the entry files lead to it. They used
+// to list files themselves and sent agents to all of feature_list.json, which the brief replaced
+// (D-048). Checked only where they ship from: an adopter may keep its own CLAUDE.md (feat-076).
+function ensureEntryFiles() {
+  if (!isFrameworkRepository()) return;
+  const problems = [];
+  if (!/^@AGENTS\.md\r?$/m.test(readText("CLAUDE.md"))) problems.push("CLAUDE.md must import AGENTS.md with a line @AGENTS.md");
+  for (const file of ENTRY_FILES) {
+    for (const name of ["feature_list.json", "PROGRESS.md"]) {
+      if (readText(file).includes(name)) problems.push(`${file} must not list ${name} — AGENTS.md's Startup Workflow is the only reading list`);
+    }
+  }
+  if (problems.length > 0) fail(problems.join("\n       "));
+  pass("Entry files lead to AGENTS.md, the only reading list");
+}
+
 // AGENTS.md's skills list repeats each shipped skill's description word for word, so an agent
 // reading only AGENTS.md sees the same "when" as `npm run skill` prints (feat-070, D-077).
 // Only the list under "## Skills" counts. Project skills an adopter adds are not required in it,
@@ -738,7 +754,7 @@ function startupParts() {
   const parts = [
     { label: "AGENTS.md", text: agents },
     { label: `entry file (${entry ? entry.file : "none"})`, text: entry?.text ?? "" },
-    { label: "session brief (npm run brief)", text: sessionBrief({ lookupPullRequest: false }) },
+    { label: "session brief (framework-check.mjs brief)", text: sessionBrief({ lookupPullRequest: false }) },
     { label: `latest session note (${latest ? `progress/${latest.filename}` : "none"})`, text: latest ? textOf(path.join("progress", latest.filename)) : "" },
     { label: `skills list (${skillLines.length} skills)`, text: skillLines.join(EOL) },
   ];
@@ -1969,7 +1985,7 @@ function isDirectorySafe(path) {
 // The framework's own repository tests the harness on every check: the test layer runs the
 // runner unit tests and e2e runs the adoption matrix. An adopting repository does neither on
 // every check, because they test CORE files it may not edit and that only change on
-// harness-upgrade; verify-chain (./init.sh) runs the unit tests there once per session
+// harness-upgrade; verify-chain (./init.sh) runs the smoke test once per session
 // (feat-029, D-040). The marker is a manifest key only this repository sets: create-harness
 // drops it from a new adopter's manifest, and harness-upgrade never carries it because it is
 // not one of the framework-owned manifest keys.
@@ -1986,7 +2002,7 @@ function isFrameworkRepository() {
 // explicitly: glob patterns in --test args are expanded by Node on Windows but passed
 // literally on Linux.
 // The smoke test (*.smoke.mjs) checks what differs between machines in seconds; the full
-// suite adds every *.selftest.mjs (feat-063, D-072). An adopter's ./init.sh runs the smoke
+// suite adds every *.selftest.mjs (feat-063, D-072). ./init.sh runs the smoke
 // test; this repository's test layer and `selftest --full` run both.
 function runSelfTests({ full = true } = {}) {
   const selfTestDir = path.join(".harness", "selftest");
@@ -2065,6 +2081,10 @@ function reportE2eStatus(e2eArgs = []) {
   // Checked only here, so an adopter e2e and the guards above behave as before (feat-075).
   const unknown = e2eArgs.filter((arg) => arg !== "--full");
   if (unknown.length > 0) fail(`unknown e2e option ${unknown[0]} (expected --full)`);
+  if (process.env.CW_INIT_SH === "1") {
+    console.log("[SKIP] Adoption matrix — not run at session start (./init.sh) — npm run e2e -- --full runs it");
+    return;
+  }
   const { reason, scope } = adoptionMatrixScope(e2eArgs);
   if (!reason) {
     console.log(
@@ -2270,6 +2290,7 @@ function checkArch() {
       console.log("");
       passing = false;
     } else if (matched) {
+      for (const line of output.split(/\r?\n/).filter((text) => text.includes("[WARN]"))) console.log(`  ${line.trim()}`);
       console.log("  [PASS]");
     } else {
       console.log(`  [FAIL] ${rule.what}`);
@@ -3509,6 +3530,8 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     // makes every `node --test` a layer runs skip its files and exit 0 (#101).
     const layerEnv = { ...process.env, HARNESS_CHECK_FULL: "gate" };
     delete layerEnv.NODE_TEST_CONTEXT;
+    // ./init.sh's CW_INIT_SH makes the layers skip and only warn; a gate never does (feat-076).
+    delete layerEnv.CW_INIT_SH;
     const run = spawnSync(layer.cmd, {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "pipe"],
@@ -3524,24 +3547,12 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
 
     const outputLines = stdout.split(/\r?\n/);
     const reportedSkip = outputLines.some((line) => line.includes("[SKIP]"));
-    // Two conventions report a real pass in this codebase: this file's own
-    // pass()/fail() helpers print "PASS: <message>" (colon, no brackets) for
-    // top-level command results, while nested checks (adoption-matrix cells,
-    // per-repo verify scripts, verify-all) print "[PASS] <message>" (bracket
-    // style). A layer command like "npm run check" can legitimately emit only
-    // the colon style at its own level while still containing plenty of
-    // bracket-style [SKIP] lines from nested output — that must not look vacuous.
-    const reportedPass = outputLines.some((line) => line.includes("[PASS]") || /^PASS:/.test(line.trim()));
-    // "Vacuous" means the layer produced no evidence of anything actually being
-    // checked — only SKIP lines, no PASS lines — as opposed to a SKIP for one
-    // optional sub-check (e.g. a missing toolchain cell) sitting alongside real
-    // PASS output elsewhere in the same layer. A required layer must not be
-    // allowed to go from "nothing ran" to feature state "passing" (2026-09-08
-    // external review, finding H01 — see DECISIONS.md).
-    const isVacuousSkip = reportedSkip && !reportedPass;
+    // A required layer must not be allowed to go from "nothing ran" to feature state
+    // "passing" (2026-09-08 external review, finding H01 — see DECISIONS.md).
+    const vacuousSkip = isVacuousSkip(outputLines);
     const isRequired = layer.required !== false;
 
-    if (!run.error && run.status === 0 && !(isVacuousSkip && isRequired)) {
+    if (!run.error && run.status === 0 && !(vacuousSkip && isRequired)) {
       const captured = layer.captures ? collectCaptures(layer.captures, started, `${logDir}/captures/${String(index + 1).padStart(2, "0")}-${slugify(layer.label)}`) : null;
       if (captured && captured.length === 0) {
         layerResults.push({ label: layer.label, cmd: layer.cmd, result: "FAIL", skipReported: reportedSkip, durationMs, log: logFile, captures: [] });
@@ -3569,7 +3580,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
         for (const line of tail) console.log(`  ${line}`);
       }
       console.log("");
-      if (isVacuousSkip && isRequired) {
+      if (vacuousSkip && isRequired) {
         layerResults.push({ label: layer.label, cmd: layer.cmd, result: "FAIL", skipReported: true, durationMs, log: logFile });
         console.log(`  [FAIL] ${layer.label} (${formatDuration(durationMs)}) — required layer reported only SKIP, nothing was verified`);
         console.log(`  Full output: ${logFile}`);
@@ -3704,6 +3715,18 @@ function verificationLogDir(featureId) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(".harness/logs/.gitignore", `*${EOL}`, "utf8");
   return dir;
+}
+
+// "Vacuous" means the output holds no evidence of anything actually being checked — only SKIP
+// lines, no PASS lines — as opposed to a SKIP for one optional sub-check (e.g. a missing
+// toolchain cell) sitting alongside real PASS output. Two conventions report a real pass in this
+// codebase: this file's own pass()/fail() helpers print "PASS: <message>" (colon, no brackets)
+// for top-level command results, while nested checks (adoption-matrix cells, per-repo verify
+// scripts, verify-all) print "[PASS] <message>" (bracket style). A command like "npm run check"
+// can legitimately emit only the colon style at its own level while still containing plenty of
+// bracket-style [SKIP] lines from nested output — that must not look vacuous.
+function isVacuousSkip(lines) {
+  return lines.some((line) => line.includes("[SKIP]")) && !lines.some((line) => line.includes("[PASS]") || /^PASS:/.test(line.trim()));
 }
 
 function slugify(label) {
@@ -4589,47 +4612,48 @@ function runVerifyAll() {
   }
 }
 
-// ./init.sh's chain. In an adopter it ends with the harness self-tests, which the test layer
-// no longer runs there (feat-029, D-040): once per session is enough to catch a Node version or
-// platform that breaks the harness. In this repository the test layer already runs them.
-function runVerifyChain() {
-  runProjectChain();
-  if (!isFrameworkRepository()) {
-    console.log("--- Running: harness environment smoke test (node scripts/framework-check.mjs selftest; --full for the whole suite) ---");
-    runSelfTests({ full: false });
-  }
-}
+// ./init.sh's chain: the project's own checks, then the harness's environment smoke test. Once
+// per session is enough to catch a Node version or platform that breaks the harness (feat-029,
+// D-040). Each step prints one line and the notes that say what it did not verify; its full
+// output goes to a local log, so a session starts from a page of text, not from every passing
+// test (feat-076, D-081).
+const FAILURE_TAIL_LINES = 40;
 
-function runProjectChain() {
+function runVerifyChain() {
   const chain = getVerifyChain();
   if (chain.length === 0) {
     console.log("=== No application runtime detected (harness-only bootstrap) ===");
     console.log("This is expected during initial harness setup.");
-    return;
   }
-  for (const step of chain) {
-    const display = step.args ? `${step.cmd} ${step.args.join(" ")}` : step.cmd;
-    console.log(`--- Running: ${display} ---`);
-    const allowed = step.allowedExitCodes ?? [0];
-    let code = 0;
-    if (Array.isArray(step.args)) {
-      // Run without a shell so argument characters (|, quotes, $) are never
-      // reinterpreted — cmd.exe treats single quotes as literal and `|` as a
-      // pipe, which broke python's compileall regex on Windows.
-      const result = spawnSync(step.cmd, step.args, { stdio: "inherit" });
-      code = result.error ? 1 : (result.status ?? 1);
-    } else {
-      try {
-        execSync(step.cmd, { stdio: "inherit", shell: true });
-      } catch (err) {
-        code = err.status ?? 1;
-      }
-    }
+  chain.push({ label: "harness environment smoke test", cmd: process.execPath, args: [process.argv[1], "selftest"] });
+  const logDir = verificationLogDir("init");
+  for (const [index, step] of chain.entries()) {
+    const display = step.label ?? (step.args ? `${step.cmd} ${step.args.join(" ")}` : step.cmd);
+    const log = `${logDir}/${String(index + 1).padStart(2, "0")}-${slugify(display)}.log`;
+    // Written before the step runs, so a slow step shows what it is waiting for.
+    process.stdout.write(`${display} … `);
+    const started = Date.now();
+    const fd = openSync(log, "w");
+    // With args, run without a shell so argument characters (|, quotes, $) are never
+    // reinterpreted — cmd.exe treats single quotes as literal and `|` as a
+    // pipe, which broke python's compileall regex on Windows.
+    const options = { stdio: ["inherit", fd, fd] };
+    const result = step.args ? spawnSync(step.cmd, step.args, options) : spawnSync(step.cmd, { ...options, shell: true });
+    closeSync(fd);
+    const code = result.error ? 1 : (result.status ?? 1);
+    const output = `${readText(log)}${result.error ? `${step.cmd}: ${result.error.message}` : ""}`;
+    const lines = output.trimEnd().split(/\r?\n/);
     // An exit code the step marks as "nothing to verify" (pytest's 5: no tests collected)
     // is reported as SKIP rather than passing silently (#97).
-    if (step.skipExitCodes?.[code]) {
-      console.log(`[SKIP] ${step.skipExitCodes[code]} — not verified`);
-    } else if (!allowed.includes(code)) {
+    const skipReason = step.skipExitCodes?.[code];
+    const failed = !skipReason && !(step.allowedExitCodes ?? [0]).includes(code);
+    const verdict = failed ? "FAIL" : skipReason || isVacuousSkip(lines) ? "SKIP" : "PASS";
+    console.log(`[${verdict}] (${formatDuration(Date.now() - started)}) — full output: ${log}`);
+    if (skipReason) console.log(`  [SKIP] ${skipReason} — not verified`);
+    for (const line of lines.filter((text) => /\[(SKIP|WARN)\]/.test(text))) console.log(`  ${line.trim()}`);
+    if (failed) {
+      console.log(`  Last ${FAILURE_TAIL_LINES} lines of output:`);
+      for (const line of lines.slice(-FAILURE_TAIL_LINES)) console.log(`  | ${line}`);
       process.exit(1);
     }
   }
@@ -4666,7 +4690,7 @@ function printHelp() {
   console.log("  vcr            check (architecture rules included) + record trail");
   console.log("  session-start  Record session start");
   console.log("  session-end    Record session end");
-  console.log("  selftest [--full]  Environment smoke test (./init.sh runs it in adopters); --full runs every harness self-test");
+  console.log("  selftest [--full]  Environment smoke test (./init.sh runs it); --full runs every harness self-test");
   console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
   console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
   console.log("  run-plan MAX=<n> [BUDGET=<usd>]  For a person: run up to n headless Claude Code sessions, one per feature, with next's prompt (spends tokens)");
@@ -4705,9 +4729,9 @@ switch (mode) {
     readJson(".harness/arch-rules.json");
     ensureQualityConfig();
     // init.sh's first run on a just-adopted project hasn't had a chance to fill in docs yet;
-    // warn there instead of failing lint outright so `./init.sh` still completes (#23). A
-    // manually-run `npm run check`/`npm run lint`, and arch-003 (arch:no-placeholders below),
-    // are unaffected and still fail on an unfilled doc.
+    // warn there, and in arch-003 (arch:no-placeholders below), instead of failing so
+    // `./init.sh` still completes (#23, feat-076). A manually-run `npm run check`,
+    // `npm run lint` or `npm run check-arch` still fails on an unfilled doc.
     ensureNoPlaceholders({ warnOnly: process.env.CW_INIT_SH === "1" });
     ensureSkills();
     ensureCommandSurfaces();
@@ -4718,6 +4742,7 @@ switch (mode) {
     ensureCommitRules();
     ensureAgentsLoadSkillsByCommand();
     ensureAgentsListsSkillDescriptions();
+    ensureEntryFiles();
     ensureSkillWrappers();
     ensureAutonomyPolicy();
     ensureReviewFiles();
@@ -4742,7 +4767,9 @@ switch (mode) {
     pass("Feature dependency graph and WIP contract are valid");
     // The runner's unit tests are this repository's product tests, so they run in Layer 2
     // here. An adopter runs them once per session from ./init.sh instead (feat-029, D-040).
-    if (isFrameworkRepository()) {
+    if (isFrameworkRepository() && process.env.CW_INIT_SH === "1") {
+      console.log("[SKIP] Full harness self-tests — not run at session start, where ./init.sh runs the environment smoke test — npm run test runs them");
+    } else if (isFrameworkRepository()) {
       runSelfTests({ full: true });
     } else {
       console.log(
@@ -4781,7 +4808,7 @@ switch (mode) {
     break;
   }
   case "arch:no-placeholders": {
-    ensureNoPlaceholders();
+    ensureNoPlaceholders({ warnOnly: process.env.CW_INIT_SH === "1" });
     console.log("PASS");
     break;
   }
@@ -4960,6 +4987,11 @@ switch (mode) {
     break;
   }
   case "quality": {
+    // This repository's coverage gate runs the full self-tests again, so it waits with them.
+    if (isFrameworkRepository() && process.env.CW_INIT_SH === "1") {
+      console.log("[SKIP] Quality gates — not run at session start (./init.sh): coverage runs the full self-tests — npm run quality runs them");
+      break;
+    }
     process.exitCode = runQualityGates();
     break;
   }

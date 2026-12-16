@@ -1299,3 +1299,24 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: a feature that touches no adoption file passes its gate without the matrix, and Layer 2 runs its framework-check tests across several processes. The times measured are in the feat-075 session note.
 - Negative: a runner change that breaks adopters now fails in CI, after the pull request is opened, rather than in the local gate. The evidence of such a gate shows the matrix as a SKIP inside Layer 3.
+
+### D-081: A session starts from a page of text: one line per check, the full suites left to check and the gate
+
+**Date:** 2026-12-15
+**Status:** accepted
+**Context:** `./init.sh` runs at the start of every session. Measured here on 2026-12-15 it took 259 s, longer than an agent shell's default two-minute timeout, and printed 102,425 characters, about 94% of them passing tests, all of which an agent reads into its context. `context-cost` (D-076) does not count that output. The entry files also contradicted AGENTS.md: `CLAUDE.md`, `GEMINI.md` and `codex.md` told agents to read all of `feature_list.json`, about 36,000 tokens, which D-048 had replaced with the brief. And in a freshly created project `./init.sh` stopped at arch-003 before printing the brief, although #23 meant it to complete.
+**Decision:**
+- `verify-chain` prints one line per step (command, result, duration, log path) and writes the full output to `.harness/logs/init/`. Every `[SKIP]` and `[WARN]` line of the step follows it, so what was not verified is never hidden; a failing step adds the last 40 lines of its output and stops the chain. A step that reports only SKIP is SKIP, by the gate's own rule.
+- In this repository, at session start (`CW_INIT_SH=1`), `test` skips the full self-tests, `e2e` the adoption matrix, and `quality` its coverage gate, which runs the full self-tests a second time. Each says so in a `[SKIP]` line with the command that runs it. The environment smoke test (D-072) runs instead, as in an adopter. The human approved this on 2026-12-15.
+- `verify-feature` drops `CW_INIT_SH` from its layers' environment, so an exported one cannot make a gate skip what a session start skips.
+- arch-003 warns instead of failing at session start, as lint already did, and `check-arch` prints a passing command rule's `[WARN]` lines.
+- AGENTS.md's Startup Workflow is the only reading list. `CLAUDE.md` imports it with `@AGENTS.md`; `GEMINI.md` and `codex.md` point to it. Lint checks this only in this repository, because `create-harness` leaves an adopter's own `CLAUDE.md` in place.
+**Alternatives considered:**
+- Reuse the result recorded for the same commit instead of running the checks — rejected: the point of a check at session start is this machine and this working tree, and a recorded result says nothing about either.
+- Keep the full suite and only shorten the output — rejected: the start would still exceed the agent's timeout, and CI already requires the full suite on every pull request before it reaches `master`.
+- Hide the output of passing steps without listing their SKIP lines — rejected: a SKIP that nobody sees reads as verified.
+- Split the chain in `init.sh` — rejected for the reason in D-032: `verify-chain` is one runner invocation.
+- Add an npm script for the brief, which several texts named and did not exist — rejected: the texts now name the command that exists, so adopters have no new script to add.
+**Consequences:**
+- Positive: a session here starts in seconds and reads about a page. The before and after are in the feat-076 session note. An adopter runs the same checks as before and reads far less.
+- Negative: a test broken on `master` is no longer caught when a session starts here, only by the first `npm run check`, the gate or CI. An adopter's start is as slow as its own checks. An adopter whose tests print `[SKIP]` or `[WARN]` in many lines sees them all.

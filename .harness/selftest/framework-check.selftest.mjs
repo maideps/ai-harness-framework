@@ -193,23 +193,23 @@ test("selftest: reports SKIP when there are no harness self-tests", () => {
   }
 });
 
-test("verify-chain: an adopter runs the environment smoke test once per session (./init.sh, feat-063)", () => {
+test("verify-chain: an adopter and the framework repository run the environment smoke test once per session (./init.sh, feat-063, feat-076)", () => {
   const adopterRoot = selfTestFixture({ failingSmoke: true });
   const passingAdopter = selfTestFixture(); // its full suite fails, its smoke test passes
   const frameworkRoot = selfTestFixture({ framework: true });
   try {
     const adopterRun = run(adopterRoot, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });
     assert.equal(adopterRun.exit, 1, adopterRun.output);
-    assert.match(adopterRun.stdout, /--- Running: harness environment smoke test/);
+    assert.match(adopterRun.stdout, /^harness environment smoke test … \[FAIL\]/m);
     assert.match(adopterRun.output, /FAIL: runner unit tests failed/);
     const passingRun = run(passingAdopter, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });
     assert.equal(passingRun.exit, 0, "only the smoke test runs at session start");
     cleanup(passingAdopter);
-    // In the framework repository the test layer of the project chain runs them instead; this
-    // fixture has no runtime, so the chain is empty and nothing runs the failing test.
+    // So does the framework repository since feat-076; its full suite, which fails here, stays
+    // in the test layer.
     const frameworkRun = run(frameworkRoot, "verify-chain", [], {}, { unset: NESTED_TEST_VARS });
     assert.equal(frameworkRun.exit, 0, frameworkRun.output);
-    assert.doesNotMatch(frameworkRun.stdout, /harness self-tests/);
+    assert.match(frameworkRun.stdout, /^harness environment smoke test … \[PASS\]/m);
   } finally {
     cleanup(adopterRoot);
     cleanup(frameworkRoot);

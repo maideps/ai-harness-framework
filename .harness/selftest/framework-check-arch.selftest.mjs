@@ -70,8 +70,11 @@ test("ensureNoPlaceholders: init.sh's CW_INIT_SH warns instead of failing, so a 
     const result = run(root, "lint", [], { CW_INIT_SH: "1" });
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /\[WARN\] README\.md is unchanged from its template/);
-    // arch-003 is unaffected by CW_INIT_SH — it is the hard gate check-arch still enforces.
-    const archCheck = run(root, "arch:no-placeholders", [], { CW_INIT_SH: "1" });
+    // arch-003 warns there too (feat-076); without CW_INIT_SH it is still a hard gate.
+    const atStart = run(root, "arch:no-placeholders", [], { CW_INIT_SH: "1" });
+    assert.equal(atStart.exit, 0, atStart.output);
+    assert.match(atStart.stdout, /\[WARN\] README\.md is unchanged from its template/);
+    const archCheck = run(root, "arch:no-placeholders");
     assert.equal(archCheck.exit, 1, archCheck.output);
   } finally {
     cleanup(root);
