@@ -2001,6 +2001,33 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-077",
+      "name": "Read project docs when the task needs them",
+      "behavior": "AGENTS.md's Startup Workflow asks for one project document at every session start, docs/STANDARDS.md, and says when to open each of the others: docs/ARCHITECTURE.md before changing the repository's structure, a boundary between modules or an architecture rule; docs/PRODUCT.md before changing what a user of the product sees, or when a requirement is unclear; README.md when a feature has passed the gate and it has to be brought up to date. It no longer asks to read all four in full before writing code. npm run context-cost counts docs/STANDARDS.md as a part of its own, after the entry file, and shows it with 0 tokens when the file does not exist; startupTokenBudget applies to the total with it included. docs/USAGE.md and its template describe the part and no longer list docs/STANDARDS.md among the reads the estimate leaves out. No project document is removed or shortened, and no check, gate or CI step changes.",
+      "verification": "An agent-guidance test reads AGENTS.md's Startup Workflow: it asks for docs/STANDARDS.md at every start, names docs/ARCHITECTURE.md, docs/PRODUCT.md and README.md each with its condition, and has no step that asks for all of them. Context-cost tests on a fixture: the docs/STANDARDS.md part has the file's characters and tokens, is 0 without the file, counts towards the total, and can push the total over startupTokenBudget so that lint fails naming it. A test checks that both usage guides name the part. npm run lint passes in this repository within its 9000-token budget. The tokens the startup steps ask for, before (about 16,700 of project documents, measured 2026-12-15) and after, recorded in the session note.",
+      "dependencies": [
+        "feat-069",
+        "feat-076"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
