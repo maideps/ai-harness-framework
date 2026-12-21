@@ -145,4 +145,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 125 — 2026-12-06 — Contributing guide and code of conduct](progress/125-2026-12-06.md)
 - [Session 126 — 2026-12-06 — Release v0.6.0](progress/126-2026-12-06.md)
 - [Session 127 — 2026-12-15 — Fast, quiet session start (feat-076)](progress/127-2026-12-15.md)
+- [Session 128 — 2026-12-21 — Product review of adoption, verification and the README](progress/128-2026-12-21.md)
 <!-- END GENERATED PROGRESS -->
