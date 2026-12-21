@@ -732,7 +732,7 @@ function warnUnlistedSkills(latest) {
 
 // ---- What starting a session costs, and its cap (feat-069) ----
 // An estimate of the tokens an agent reads before its first change, following AGENTS.md's
-// startup steps: AGENTS.md, the entry file that sends the agent there, the session brief, the
+// startup steps: AGENTS.md, the entry file, project standards, the session brief, the
 // latest session note and the skills list. About four characters per token, CRLF counted as LF
 // so every platform measures the same. Each part rounds up on its own and the total is their
 // sum, so the printed numbers always add up.
@@ -754,6 +754,7 @@ function startupParts() {
   const parts = [
     { label: "AGENTS.md", text: agents },
     { label: `entry file (${entry ? entry.file : "none"})`, text: entry?.text ?? "" },
+    { label: "docs/STANDARDS.md", text: textOf("docs/STANDARDS.md") },
     { label: "session brief (node scripts/framework-check.mjs brief)", text: sessionBrief({ lookupPullRequest: false }) },
     { label: `latest session note (${latest ? `progress/${latest.filename}` : "none"})`, text: latest ? textOf(path.join("progress", latest.filename)) : "" },
     { label: `skills list (${skillLines.length} skills)`, text: skillLines.join(EOL) },

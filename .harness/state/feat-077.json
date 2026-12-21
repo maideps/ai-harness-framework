@@ -1,0 +1,31 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "Which documents are unconditional?",
+      "answer": "Only docs/STANDARDS.md among project documents. Architecture, product and README each have separate triggers in the declaration.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How are sizes measured across platforms?",
+      "answer": "Use startupParts textOf and per-part rounding, so CRLF counts as LF and an absent or empty standards file contributes zero.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What if standards push the estimate over budget?",
+      "answer": "context-cost prints the estimate, lint fails over the existing cap and names the three largest parts. Neither changes the budget.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What changes and what stays intact?",
+      "answer": "Change startup guidance, the measured parts, both usage guides, README and tests. Preserve the documents and all verification layers and CI steps.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Does verification cover dropping the previous full reading list?",
+      "answer": "Yes. The declared agent-guidance test explicitly rejects a step requesting all four documents, in addition to asserting each trigger.",
+      "source": "feature_list.json"
+    }
+  ]
+}

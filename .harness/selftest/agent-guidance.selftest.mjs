@@ -7,13 +7,29 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (file) => readFileSync(path.join(ROOT, file), "utf8");
 
-test("agent startup instructions include project standards", () => {
-  assert.match(read("AGENTS.md"), /Read project docs.*`docs\/STANDARDS\.md`/);
+test("startup always reads standards and opens the other project docs on demand (feat-077)", () => {
+  const startup = read("AGENTS.md").split("## Startup Workflow")[1].split("\n## ")[0];
+  assert.match(startup, /Read `docs\/STANDARDS\.md` at every session start/);
+  assert.match(startup, /`docs\/ARCHITECTURE\.md` before changing .*structure.*boundar.*architecture rule/);
+  assert.match(startup, /`docs\/PRODUCT\.md` before changing .*user.*sees.*requirement is unclear/);
+  assert.match(startup, /`README\.md` after .*passes the gate.*updat/);
+  for (const file of ["docs/ARCHITECTURE.md", "docs/PRODUCT.md", "README.md"]) {
+    assert.equal(startup.split(file).length, 2, `${file} should appear only in its conditional instruction`);
+  }
+  assert.doesNotMatch(startup, /Read (?:all (?:four )?)?project docs/i);
 
   // The entry files send every agent to that one list instead of repeating it (feat-076).
   for (const file of ["CLAUDE.md", "GEMINI.md", "codex.md"]) {
     assert.match(read(file), /## Startup\s[\s\S]*?Startup Workflow/, file);
     assert.match(read(file), /AGENTS\.md/, file);
+  }
+});
+
+test("both usage guides include standards in the startup estimate (feat-077)", () => {
+  for (const file of ["docs/USAGE.md", "templates/docs/USAGE.md"]) {
+    const estimate = read(file).split("`npm run context-cost` (`make context-cost`)")[1].split("\n\n")[0];
+    assert.match(estimate, /entry file.*`docs\/STANDARDS\.md`.*session brief/, file);
+    assert.doesNotMatch(estimate, /leaves out.*STANDARDS\.md/, file);
   }
 });
 

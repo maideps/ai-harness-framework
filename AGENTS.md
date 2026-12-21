@@ -8,7 +8,10 @@ Before writing code:
 
 1. **Confirm working directory** with `pwd`
 2. **Read this file** completely
-3. **Read project docs** (`docs/ARCHITECTURE.md`, `docs/PRODUCT.md`, `docs/STANDARDS.md`, README)
+3. Read `docs/STANDARDS.md` at every session start. Open other documents only when the task calls for them.
+   - `docs/ARCHITECTURE.md` before changing the repository's structure, a boundary between modules or an architecture rule
+   - `docs/PRODUCT.md` before changing what a user sees or when a requirement is unclear
+   - `README.md` after a feature passes the gate and the README needs updating
 4. **Run `./init.sh`** to verify environment is healthy. It prints one line per step, with the full output in `.harness/logs/init/`; a `[SKIP]` line names what was not verified
 5. **Read the session brief** `./init.sh` prints at the end (or run `node scripts/framework-check.mjs brief`): the active feature, what can start next, stale evidence, and the last session's risks and next step. Open `feature_list.json` only for the features it names
 6. **Check for parallel work** — if more than one feature is `planned`, run `npm run lane-suggest` before picking just one. It is read-only; if it reports an independent set, propose that set (and the `parallel-lanes` skill's flow) to a human before defaulting to a single feature.
