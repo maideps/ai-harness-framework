@@ -2,30 +2,32 @@
 
 ## Current Objective
 
-- Phase 1B (feat-079) passed on codex/feat-079-product-tests, based on codex/feat-078-scripts-only at b5d5e11. No feature is active.
+- Phase 2B (feat-080) passed on feat/feat-080-short-agents, based on codex/feat-079-product-tests at f25f0fd. No feature is active.
 
 ## Completed This Session
 
-- The gate separates graph and WIP checks from product tests. Startup can skip an unconfigured product suite. Closing a code feature requires it. Optional skipped layers retain SKIP.
-- The three findings from independent review were fixed in 563acca. See progress/131-2026-12-22.md for the checks and limits.
+- AGENTS.md is a short contract that sends agents to skills, npm run help and docs/HARNESS.md for detail. Lint checks its mandatory safeguards, its routes and that what it names exists.
+- The ten findings from independent review were fixed in 55cb320. See progress/132-2026-12-22.md for the checks and limits.
 
 ## Verification Evidence
 
-- Bound evidence and the trail name 563acca. Runtime tests had 437 passes and three skips. The adoption matrix passed. Coverage was 85.63%.
+- Bound evidence and the trail name 55cb320. Runtime tests had 449 passes and 3 skips. The adoption matrix passed. Coverage was 86.54%.
+- Estimated startup: 8,187 to 4,628 tokens here, 6,933 to 3,390 in a new project. Real usage was not measured.
 
 ## Files Changed
 
-- Runner, stack detection, adoption matrix, tests, architecture rules, example, guides, testing skill, README and feature records.
+- AGENTS.md, runner, self-tests, write-skill skill, usage guides, README, manifest budget and feature records.
 
 ## Decisions Made
 
-- D-082 requires a dedicated e2e layer for cross-component changes. Use --layer "Required e2e=npm run e2e" when declaring one. Keep existing product commands. Refresh the reference with npm run harness-docs after script edits.
+- D-083 replaces the part of D-077 that repeated each skill description in AGENTS.md, and lowers startupTokenBudget to 6,000.
 
 ## Blockers / Risks
 
-- Native Go and Rust tests, Ruff and Make were unavailable. Custom test runners must report failures and skips. Full upgrades can still overwrite manuals. Use --scripts-only to add missing commands.
+- Rewording a safeguard in AGENTS.md means updating its pattern in AGENTS_SAFEGUARDS. An upgraded project without the new commands needs harness-upgrade --scripts-only.
+- Native Go and Rust tests, Ruff and Make were unavailable. Both usage guides still say check-arch enforces twelve rules instead of fifteen.
 - Do not modify ai-agentops during its trial. Do not remove functionality without explicit approval.
 
 ## Recommended Next Step
 
-- Keep the three branches separate. Check evidence against master for feat-077, feat-077 for feat-078 and feat-078 for feat-079. Only the third branch needs uploading this session. No PR or merge. Phases 2B–2D remain separate future work.
+- Keep the branch local until a person authorizes a push. Check its evidence with npm run evidence-check -- --base codex/feat-079-product-tests. Phases 2C and 2D remain separate future work.
