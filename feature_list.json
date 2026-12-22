@@ -2054,6 +2054,35 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-079",
+      "name": "Separate product tests from harness integrity",
+      "behavior": "The feature graph and WIP checks report their own result. A fresh project starts with product tests visibly skipped. A code feature cannot pass without its required product tests or a cross-component feature without its required e2e, even when other checks pass. Show how to connect missing tests. Report the product command, fail on a failing calculation and record a corrected pass with the command and commit. Optional unconfigured checks stay visible as SKIP without verification credit. Example and add-feature declarations apply the same policy. Existing evidence remains readable and unchanged.",
+      "verification": "Run npm run check, the adoption matrix and verify-feature. In temporary adopters test startup, missing required tests with a passing graph, 7 instead of 10, a corrected calculation with command and commit evidence, missing required e2e alongside passing checks, optional SKIP, template and add-feature parity and historical evidence.",
+      "dependencies": [
+        "feat-022",
+        "feat-029",
+        "feat-030",
+        "feat-038"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }

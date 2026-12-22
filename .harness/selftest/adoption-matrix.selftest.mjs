@@ -7,6 +7,79 @@ import path from "node:path";
 import { cellEnv, normalizeFixtureScripts, spawnRunner } from "../../scripts/adoption-matrix.mjs";
 import { adopt, HARNESS_ROOT, loadManifest } from "../../scripts/create-harness.mjs";
 import { upgrade } from "../../scripts/harness-upgrade.mjs";
+import { cleanup, commitAll, gitFeatureFixture, run, verifyReviewed, write } from "./framework-check-helpers.mjs";
+
+test("adoption: graph PASS cannot replace product tests or a declared e2e (feat-079)", () => {
+  const root = gitFeatureFixture([]);
+  try {
+    adopt(root, { skipExisting: true });
+    normalizeFixtureScripts(root);
+    const read = (file) => JSON.parse(readFileSync(path.join(root, file), "utf8"));
+    const pkg = read("package.json");
+    // Keep this regression focused on the real runtime and e2e commands.
+    pkg.scripts.lint = "echo PASS: lint";
+    pkg.scripts.build = "echo PASS: build";
+    pkg.scripts["check-full"] = "npm run lint && npm run test && npm run build && npm run e2e";
+    const save = () => write(root, "package.json", JSON.stringify(pkg));
+    save();
+    const add = (id, ...args) => {
+      const result = run(root, "add-feature", [id, "Calculation", ...args]);
+      assert.equal(result.exit, 0, result.output);
+      return read("feature_list.json").features.at(-1);
+    };
+    const standard = add("feat-001");
+    const cross = add("feat-002", "--layer", "Required e2e=npm run e2e");
+    const sample = read("templates/feature-list.json").features[0];
+    assert.deepEqual(standard.layers[1], sample.layers[1]);
+    assert.equal(cross.layers.filter((layer) => layer.cmd.includes("npm run e2e")).length, 1);
+    commitAll(root, "bootstrap");
+    const start = run(root, "verify-chain", [], { CW_INIT_SH: "1" }, { unset: ["NODE_TEST_CONTEXT"] });
+    assert.equal(start.exit, 0, start.output);
+    assert.match(start.stdout, /\[SKIP\] Product tests.*package.json/);
+    const unwired = run(root, "run-layer", ["test"]);
+    assert.equal(unwired.exit, 0, unwired.output);
+    assert.match(unwired.output, /PASS: Feature dependency graph and WIP/);
+    assert.match(unwired.output, /\[SKIP\] Product tests/);
+    assert.doesNotMatch(unwired.output, /\[PASS\] Layer 2/);
+    const missing = verifyReviewed(root, ["feat-001"]);
+    assert.equal(missing.exit, 1, missing.output);
+    assert.match(missing.output, /Product tests.*package.json/);
+    pkg.scripts.test += " && node --test calculation.test.cjs";
+    save();
+    write(root, "calculation.test.cjs", "require('node:test')('calculation', () => require('node:assert/strict').equal(require('./total.cjs')(5, 2), 10));\n");
+    write(root, "total.cjs", "module.exports = (price, quantity) => price + quantity;\n");
+    commitAll(root, "connect the product test");
+    const red = verifyReviewed(root, ["feat-001"]);
+    assert.equal(red.exit, 1, red.output);
+    assert.match(red.output, /7 !== 10/);
+    write(root, "total.cjs", "module.exports = (price, quantity) => price * quantity;\n");
+    const commit = commitAll(root, "correct the calculation");
+    const green = verifyReviewed(root, ["feat-001"]);
+    assert.equal(green.exit, 0, green.output);
+    assert.match(green.output, /node --test calculation.test.cjs/);
+    assert.match(green.output, /\[SKIP\].*e2e|\[SKIP\].*Adoption matrix/);
+    const history = read(".harness/state/feat-001.json");
+    const evidence = JSON.parse(history.evidence);
+    assert.equal(evidence.commit, commit);
+    assert.equal(evidence.bound, true);
+    assert.equal(evidence.layers[1].productCommand, "node --test calculation.test.cjs");
+    assert.equal(evidence.layers[1].result, "PASS");
+    pkg.scripts.e2e = "echo PASS: setup && node scripts/framework-check.mjs e2e";
+    save();
+    commitAll(root, "green setup cannot stand in for e2e");
+    const noE2e = verifyReviewed(root, ["feat-002"]);
+    assert.equal(noE2e.exit, 1, noE2e.output);
+    assert.match(noE2e.output, /\[FAIL\] Required e2e/);
+    pkg.scripts.e2e = "node --test calculation.test.cjs";
+    save();
+    commitAll(root, "wire e2e");
+    const verified = verifyReviewed(root, ["feat-002"]);
+    assert.equal(verified.exit, 0, verified.output);
+    assert.deepEqual(read(".harness/state/feat-001.json"), history);
+  } finally {
+    cleanup(root);
+  }
+});
 
 test("adopter scaffold has project CI and an editable Node version", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "cw-adopter-test-"));

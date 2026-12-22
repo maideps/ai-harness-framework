@@ -5,6 +5,8 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, symlinkSync, write
 import path from "node:path";
 
 import { adopt, HARNESS_ROOT } from "../../scripts/create-harness.mjs";
+import { normalizeFixtureScripts } from "../../scripts/adoption-matrix.mjs";
+import { generateHarnessDocs } from "../../scripts/harness-docs.mjs";
 import { cleanup, fixture, run, RUNNER, write } from "./framework-check-helpers.mjs";
 
 // ---- feat-076 (D-081): what ./init.sh runs and prints when a session starts ----
@@ -231,6 +233,9 @@ test("init.sh: a freshly created project completes with placeholder warnings and
   const root = fixture();
   try {
     adopt(root, { skipExisting: true });
+    // A shipped self-test runs from an adopter whose product files are absent here.
+    normalizeFixtureScripts(root);
+    generateHarnessDocs(root);
     const env = { ...process.env };
     for (const name of [...UNSET, "CW_INIT_SH", "HARNESS_CHECK_FULL"]) delete env[name];
     const git = (...args) => assert.equal(spawnSync("git", args, { cwd: root }).status, 0, args.join(" "));
@@ -244,6 +249,7 @@ test("init.sh: a freshly created project completes with placeholder warnings and
     const init = spawnSync(shell, ["init.sh"], { cwd: root, encoding: "utf8", env });
     const output = `${init.stdout}${init.stderr}`;
     assert.equal(init.status, 0, output);
+    assert.match(init.stdout, /\[SKIP\] Product tests.*package.json/);
     for (const doc of ["README.md", "docs/PRODUCT.md", "docs/quality-document.md"]) {
       const warnings = init.stdout.split(/\r?\n/).filter((line) => line.includes(`[WARN] ${doc} is unchanged from its template`));
       assert.equal(warnings.length, 2, `${doc}: one warning from lint, one from arch-003\n${output}`);

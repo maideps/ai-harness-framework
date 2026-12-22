@@ -40,14 +40,14 @@ test("verify-feature: records passing evidence in the shard, never rewrites feat
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     assert.equal(shard.state, "passing");
     const cleanEvidence = JSON.parse(shard.evidence);
-    assert.match(cleanEvidence.summary, /All verification layers passed/);
+    assert.match(cleanEvidence.summary, /All required verification layers passed/);
     assert.equal(cleanEvidence.commit, spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim());
     assert.equal(cleanEvidence.dirty, false);
     assert.deepEqual(
       cleanEvidence.layers.map(({ label, result, skipReported }) => ({ label, result, skipReported })),
       [
         { label: "L", result: "PASS", skipReported: false },
-        { label: "Optional", result: "PASS", skipReported: true },
+        { label: "Optional", result: "SKIP", skipReported: true },
       ],
     );
     for (const [index, layer] of cleanEvidence.layers.entries()) {
@@ -292,6 +292,27 @@ test("verify-feature: a dependency whose layers changed after it passed blocks i
 // (2026-09-08 external review of a downstream adopter: a feature went
 // "passing" while its required layer printed only [SKIP] and did nothing.)
 
+test("verify-feature: npm test needs a real product test even with exit zero (feat-079)", () => {
+  const root = splitFeatureFixture([evidenceFeature({ layers: [{ label: "Product", cmd: "npm test", repair: "Connect tests." }] })]);
+  try {
+    write(root, "package.json", JSON.stringify({ scripts: { test: "node --test" } }));
+    for (const content of ["", "require('node:test').skip('pending', () => {});"]) {
+      if (content) write(root, "product.test.cjs", content);
+      const result = verifyReviewed(root, ["feat-001"]);
+      assert.equal(result.exit, 1, result.output);
+      assert.match(result.output, /No product test passed/);
+      assert.equal(existsSync(path.join(root, ".harness/state/feat-001.json")), false);
+    }
+    write(root, "product.test.cjs", "require('node:test')('working', () => require('node:assert/strict').equal(5 * 2, 10));");
+    const result = verifyReviewed(root, ["feat-001"]);
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, /PASS: Feature dependency graph and WIP/);
+    assert.match(result.output, /Product command: node --test/);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("verify-feature: a required layer that only reports SKIP fails, not passes", () => {
   const root = fixture();
   write(root, "feature_list.json", `${JSON.stringify(
@@ -323,7 +344,7 @@ test("verify-feature: a required layer that only reports SKIP fails, not passes"
   }
 });
 
-test("verify-feature: a layer with required:false may report only SKIP and still pass", () => {
+test("verify-feature: an optional SKIP allows closure but never earns PASS evidence", () => {
   const root = fixture();
   write(root, "feature_list.json", `${JSON.stringify(
     {
@@ -353,6 +374,8 @@ test("verify-feature: a layer with required:false may report only SKIP and still
     assert.equal(result.exit, 0, result.output);
     const shard = JSON.parse(readFileSync(path.join(root, ".harness/state/feat-001.json"), "utf8"));
     assert.equal(shard.state, "passing");
+    assert.match(result.stdout, /\[SKIP\] Vacuous but optional/);
+    assert.equal(JSON.parse(shard.evidence).layers[0].result, "SKIP");
   } finally {
     cleanup(root);
   }

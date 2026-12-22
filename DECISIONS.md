@@ -1320,3 +1320,12 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Consequences:**
 - Positive: a session here starts in seconds and reads about a page. The before and after are in the feat-076 session note. An adopter runs the same checks as before and reads far less.
 - Negative: a test broken on `master` is no longer caught when a session starts here, only by the first `npm run check`, the gate or CI. An adopter's start is as slow as its own checks. An adopter whose tests print `[SKIP]` or `[WARN]` in many lines sees them all, and a test its own runner skips in another format shows only in the log.
+
+### D-082: Graph integrity and product tests have separate results
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Context:** The calculation in session 129 returned 7 instead of 10. The default Layer 2 still passed because the graph was valid. Optional checks that ran nothing were also recorded as PASS.
+**Decision:** The standard runtime layer requires product tests. In an adopter the stock wrapper checks the graph and WIP, then reports unconnected Node tests or invokes the detected stack. npm runs a chained product tool once. The gate checks the graph itself for a direct product script. It keeps the declared command and records the resolved product command on a successful test layer. A cross-component feature declares `--layer "Required e2e=npm run e2e"` so that check gets its own verdict. The standard chain omits the duplicate e2e step. Optional layers with only SKIP keep that result. Historical evidence and the existing check fingerprint stay intact.
+**Alternatives considered:** Treat every nested SKIP as a failure. That would block bootstrap and features with unrelated optional tools missing. Inferring component boundaries from paths would require project-specific knowledge.
+**Consequences:** A project can start before wiring tests. Closing code needs the product command. Human-approved declarations identify cross-component changes. Custom test runners must signal failure by exit code and report SKIP if they did no work. The gate also recognizes the default Node test reporters with zero passes.

@@ -62,7 +62,7 @@ It adds a small set of files and commands to your repository. Every agent sessio
 
 ## What it looks like
 
-These are the commands your agent runs. The output is real, from a new project with one feature (`feat-002`) whose test fails until the code is fixed. `…` marks lines left out.
+These are the commands your agent runs. This project has a runtime suite and an additional acceptance test for `feat-002` that fails until the code is fixed. `…` marks lines left out.
 
 ```console
 $ npm run -s activate -- feat-001
@@ -122,10 +122,14 @@ cd my-project
 # 3. Describe your project in README.md, docs/PRODUCT.md and docs/quality-document.md.
 #    While they still match the templates, ./init.sh warns and npm run check fails. That's on purpose.
 
-# 4. Check that everything is wired up
+# 4. Keep your existing test command or connect your test suite in package.json.
+#    Refresh the command reference after editing scripts.
+npm run harness-docs
 ./init.sh
 npm run check
 ```
+
+A new project can start with `[SKIP] Product tests`. A valid feature graph and a single active feature do not prove your code works. To close a code feature, connect the product suite to `npm run test`. For Node, one option is `"test": "node scripts/framework-check.mjs test && node --test"`. For changes across components, declare `--layer "Required e2e=npm run e2e"` and connect the project's end-to-end tests. [See how to configure these checks](docs/USAGE.md#connect-the-product-tests-before-closing-a-feature).
 
 Then open the project in your agent and ask it to work on the next feature. It reads `AGENTS.md` (Claude Code reads `CLAUDE.md`, Gemini CLI reads `GEMINI.md`; both point to `AGENTS.md`) and follows the loop: pick one feature (a new idea first goes through `npm run shape -- "<idea>"`, and you approve its declaration), `npm run clarify -- <id>` to answer what its declaration leaves open and record the answers, `npm run activate -- <id>`, implement and commit it, `npm run review -- <id>` and hand the brief to a context that did not write the change (a new session, a subagent or you), settle the review's findings, `npm run verify-feature -- <id>`, write the session notes.
 

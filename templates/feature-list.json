@@ -15,7 +15,8 @@
         {
           "label": "Layer 2: Runtime tests",
           "cmd": "npm run test",
-          "repair": "Fix failing tests and rerun the layer command."
+          "required": true,
+          "repair": "Connect product tests in package.json or install the stack's test tool, then rerun npm run test."
         },
         {
           "label": "Layer 3: System confirmation",

@@ -14,6 +14,7 @@ import { applySkillWrappers, planSkillWrappers, skillDescription as skillDescrip
 import {
   LAYERS,
   detectRuntime,
+  productTest,
   resolveLayer,
   getInstallCommand,
   getVerifyChain,
@@ -1188,7 +1189,7 @@ function validateFeatureId(featureId) {
 // `npm run test` steps that Layers 1 and 2 already ran, so a gate runs each check once
 // (feat-038, D-049). Only a plain `&&` chain of `npm run` steps that contains both is reduced;
 // anything else keeps `npm run check`, so a customised setup never loses a check.
-function confirmationLayerCommand(packageJsonPath = "package.json") {
+function confirmationLayerCommand(extraLayers, packageJsonPath = "package.json") {
   let scripts;
   try {
     scripts = JSON.parse(readFileSync(packageJsonPath, "utf8")).scripts ?? {};
@@ -1203,6 +1204,8 @@ function confirmationLayerCommand(packageJsonPath = "package.json") {
   if (steps.some((step) => !/^npm run [\w:-]+$/.test(step))) return fallback;
   const already = new Set(["npm run lint", "npm run test"]);
   if (![...already].every((step) => steps.includes(step))) return fallback;
+  // A dedicated e2e layer makes its own SKIP decisive. Keep one execution (D-049).
+  if (extraLayers.some((layer) => layer.cmd === "npm run e2e")) already.add("npm run e2e");
   const rest = steps.filter((step) => !already.has(step));
   return rest.length > 0 ? rest.join(" && ") : fallback;
 }
@@ -1230,8 +1233,8 @@ function addFeature(featureId, featureArgs) {
     dependencies: options.dependencies ?? [],
     layers: [
       { label: "Layer 1: Static checks", cmd: "npm run lint", repair: "Fix static-analysis issues and rerun the layer command." },
-      { label: "Layer 2: Runtime tests", cmd: "npm run test", repair: "Fix failing tests and rerun the layer command." },
-      { label: "Layer 3: System confirmation", cmd: confirmationLayerCommand(), repair: "Resolve cross-layer issues and rerun full verification." },
+      { label: "Layer 2: Runtime tests", cmd: "npm run test", required: true, repair: "Connect product tests in package.json or install the stack's test tool, then rerun npm run test." },
+      { label: "Layer 3: System confirmation", cmd: confirmationLayerCommand(options.layers), repair: "Resolve cross-layer issues and rerun full verification." },
       ...options.layers,
     ],
   });
@@ -2129,23 +2132,47 @@ const LAYER_BANNERS = {
   dev: "Dev Server",
 };
 
+const GRAPH_PASS = "Feature dependency graph and WIP contract are valid";
+
+function testProject() {
+  ensureFeatureGraph();
+  ensureLaneWipContract();
+  pass(GRAPH_PASS);
+  if (isFrameworkRepository()) {
+    if (process.env.CW_INIT_SH === "1") {
+      console.log("[SKIP] Full harness self-tests — not run at session start, where ./init.sh runs the environment smoke test — npm run test runs them");
+    } else {
+      runSelfTests({ full: true });
+    }
+    return;
+  }
+  console.log("NOTE: harness self-tests are not part of this layer in an adopting project — ./init.sh runs them once per session; node scripts/framework-check.mjs selftest runs them on demand");
+  const product = productTest();
+  if (product.runtime) return runLayer("test", product);
+  if (product.chained) console.log(`Product tests: ${product.cmd}`);
+  else console.log(`[SKIP] Product tests — ${product.skip ?? "run npm run test for the project's own script"}`);
+}
+
 // Run one verification layer against the detected project stack.
 // PASS when the resolved command exits with an allowed code, SKIP when the
 // layer is not configured, FAIL otherwise (non-zero exit stops the chain).
-function runLayer(layer) {
+function runLayer(layer, resolved) {
   const banner = LAYER_BANNERS[layer];
   if (!banner) {
     fail(`run-layer: unknown layer ${layer ?? "<none>"} (expected one of ${LAYERS.join(", ")})`);
   }
 
   console.log(`=== ${banner} ===`);
-  const stack = detectRuntime();
-  const { cmd, skip } = resolveLayer(stack, layer);
+  const stack = resolved?.runtime ?? detectRuntime();
+  const { cmd, skip } = resolved ?? resolveLayer(stack, layer);
 
   if (!cmd) {
-    console.log(`  [SKIP] ${skip}`);
+    console.log(`  [SKIP] ${layer === "test" ? "Product tests — " : ""}${skip}`);
     return;
   }
+  // The stock wrappers report their own result. A zero exit can mean SKIP.
+  if (stack === "node" && cmd === "node scripts/framework-check.mjs test") return testProject();
+  if (stack === "node" && cmd === "node scripts/framework-check.mjs e2e") return reportE2eStatus();
   // Guard against a layer script that delegates straight back to the runner
   // (e.g. a generator that injected `run-layer` as the script itself), or back to this
   // same layer, which would recurse. A script that runs real commands and also delegates to
@@ -2167,6 +2194,7 @@ function runLayer(layer) {
     : process.env;
 
   try {
+    if (layer === "test") console.log(`Product tests: ${cmd}`);
     execSync(cmd, { stdio: "inherit", shell: true, env });
     console.log(`  [PASS] ${banner} complete (${cmd})`);
   } catch (err) {
@@ -3518,6 +3546,15 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   for (const [index, layer] of feature.layers.entries()) {
     console.log(`--- ${layer.label} ---`);
     console.log(`Running: ${layer.cmd}`);
+    const product = !isFrameworkRepository() && /^npm (?:run )?test$/.test(layer.cmd.trim()) ? productTest() : null;
+    if (product && product.cmd && !product.chained && !product.runtime) {
+      // An existing project's own npm test may not include the harness wrapper.
+      ensureFeatureGraph();
+      ensureLaneWipContract();
+      pass(GRAPH_PASS);
+    }
+    const productCommand = product?.cmd || (layer.cmd === "npm run e2e" ? resolveLayer("node", "e2e").cmd : "");
+    if (productCommand) console.log(`Product command: ${productCommand}`);
     console.log("");
 
     // Each layer's output goes to a local, gitignored log, so a failure can be read in full
@@ -3547,10 +3584,21 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     if (stderr) process.stderr.write(stderr); // stderr stayed visible before logs existed; keep it so
 
     const outputLines = stdout.split(/\r?\n/);
-    const reportedSkip = outputLines.some((line) => line.includes("[SKIP]"));
+    if (outputLines.includes(`PASS: ${GRAPH_PASS}`)) pass(GRAPH_PASS);
+    // node --test exits zero for an empty suite and for an entirely skipped suite.
+    // Node 18 uses TAP (#), newer Node versions may use the spec reporter (ℹ).
+    const emptySuite = /(?:^|\s)node\s+--test\b/.test(productCommand || layer.cmd)
+      && outputLines.some((line) => /^(?:#|ℹ)\s+pass 0\s*$/.test(line.trim()));
+    if (emptySuite) outputLines.push("[SKIP] No product test passed — check test discovery and skipped tests.");
+    const skips = outputLines.filter((line) => line.includes("[SKIP]"));
+    const reportedSkip = skips.length > 0;
     // A required layer must not be allowed to go from "nothing ran" to feature state
     // "passing" (2026-09-08 external review, finding H01 — see DECISIONS.md).
-    const vacuousSkip = isVacuousSkip(outputLines);
+    // The graph validates harness state only. It cannot satisfy the runtime layer (D-082).
+    const productSkipped = product && (!product.cmd || skips.some((line) => /^\s*\[SKIP\] Product tests\b/.test(line)));
+    const e2eSkipped = layer.cmd === "npm run e2e" && skips.some((line) => /^\s*\[SKIP\] (?:No end-to-end tests configured|Adoption matrix|e2e skipped)/.test(line));
+    const vacuousSkip = emptySuite || productSkipped || e2eSkipped
+      || isVacuousSkip(outputLines.filter((line) => line.trim() !== `PASS: ${GRAPH_PASS}`));
     const isRequired = layer.required !== false;
 
     if (!run.error && run.status === 0 && !(vacuousSkip && isRequired)) {
@@ -3566,9 +3614,11 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
         process.exit(1);
       }
       if (reportedSkip) skippedLayers.push(layer.label);
-      layerResults.push({ label: layer.label, cmd: layer.cmd, result: "PASS", skipReported: reportedSkip, durationMs, log: logFile, ...(captured ? { captures: captured } : {}) });
+      const result = vacuousSkip ? "SKIP" : "PASS";
+      layerResults.push({ label: layer.label, cmd: layer.cmd, result, skipReported: reportedSkip, durationMs, log: logFile, ...(productCommand && !vacuousSkip ? { productCommand } : {}), ...(captured ? { captures: captured } : {}) });
       console.log("");
-      console.log(`  [PASS] ${layer.label} (${formatDuration(durationMs)})`);
+      console.log(`  [${result}] ${layer.label} (${formatDuration(durationMs)})`);
+      for (const line of skips) console.log(`    ${line.trim()}`);
       if (captured) {
         console.log(`  Captures (${captured.length}) — open each one and compare it to the feature's declared behavior before reporting it done:`);
         for (const capture of captured) console.log(`    ${capture.path}`);
@@ -3581,12 +3631,15 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
         for (const line of tail) console.log(`  ${line}`);
       }
       console.log("");
-      if (vacuousSkip && isRequired) {
+      if (!run.error && run.status === 0 && vacuousSkip && isRequired) {
         layerResults.push({ label: layer.label, cmd: layer.cmd, result: "FAIL", skipReported: true, durationMs, log: logFile });
         console.log(`  [FAIL] ${layer.label} (${formatDuration(durationMs)}) — required layer reported only SKIP, nothing was verified`);
         console.log(`  Full output: ${logFile}`);
         console.log("");
-        console.log(`  To mark this layer optional instead of required, set "required": false on it in feature_list.json.`);
+        if (emptySuite) console.log(`  ${outputLines.at(-1)}`);
+        else if (product) console.log(`  Product tests — ${product.skip ?? "connect a test suite that runs tests in package.json."}`);
+        else if (layer.cmd === "npm run e2e") console.log('  Connect the "e2e" script in package.json to the project’s end-to-end tests.');
+        else console.log(`  To mark this layer optional instead of required, set "required": false on it in feature_list.json.`);
       } else {
         console.log(`  [FAIL] ${layer.label} (${formatDuration(durationMs)}) — full output: ${logFile}`);
       }
@@ -3624,7 +3677,8 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     process.exit(1);
   }
 
-  console.log(`=== Feature ${featureId}: ALL LAYERS PASS ===`);
+  const optionalSkip = layerResults.some((layer) => layer.result === "SKIP");
+  console.log(`=== Feature ${featureId}: ${optionalSkip ? "REQUIRED LAYERS PASS" : "ALL LAYERS PASS"} ===`);
   if (skippedLayers.length > 0) {
     console.log(`Note: these layers reported SKIP inside a passing run: ${skippedLayers.join(", ")}`);
   }
@@ -3640,7 +3694,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     console.log("Note: evidence recorded with bound: false — the commit it names does not hold all of the verified code");
   }
   const evidence = JSON.stringify({
-    summary: `All verification layers passed via node scripts/framework-check.mjs verify-feature${skipNote}${boundNote}`,
+    summary: `All ${optionalSkip ? "required " : ""}verification layers passed via node scripts/framework-check.mjs verify-feature${skipNote}${boundNote}`,
     timestamp: new Date().toISOString(),
     commit,
     dirty,
@@ -4765,20 +4819,7 @@ switch (mode) {
     break;
   }
   case "test": {
-    ensureFeatureGraph();
-    ensureLaneWipContract();
-    pass("Feature dependency graph and WIP contract are valid");
-    // The runner's unit tests are this repository's product tests, so they run in Layer 2
-    // here. An adopter runs them once per session from ./init.sh instead (feat-029, D-040).
-    if (isFrameworkRepository() && process.env.CW_INIT_SH === "1") {
-      console.log("[SKIP] Full harness self-tests — not run at session start, where ./init.sh runs the environment smoke test — npm run test runs them");
-    } else if (isFrameworkRepository()) {
-      runSelfTests({ full: true });
-    } else {
-      console.log(
-        "NOTE: harness self-tests are not part of this layer in an adopting project — ./init.sh runs them once per session; node scripts/framework-check.mjs selftest runs them on demand",
-      );
-    }
+    testProject();
     break;
   }
   case "selftest": {

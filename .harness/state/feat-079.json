@@ -1,0 +1,31 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "What are the distinct checks?",
+      "answer": "The dependency graph and WIP contract are harness checks. Product tests are the configured test command, including the documented chain after the harness, or the detected runtime tests. The framework itself continues to run its self-tests.",
+      "source": "docs/ARCHITECTURE.md"
+    },
+    {
+      "question": "How does the gate know e2e is required?",
+      "answer": "Declare a dedicated required layer with --layer \"Required e2e=npm run e2e\" when the feature crosses components. Other features can keep e2e optional in the system chain.",
+      "source": "skills/testing/SKILL.md"
+    },
+    {
+      "question": "What happens if a required test is absent or fails?",
+      "answer": "No passing evidence is written. Show the missing command and wiring advice, or the failing command and log. Startup may skip unavailable tests.",
+      "source": "human"
+    },
+    {
+      "question": "Which files stay intact?",
+      "answer": "Update the runner, detection, example, adoption fixtures, tests and guidance. Preserve previous declarations, evidence, and existing project scripts.",
+      "source": "human"
+    },
+    {
+      "question": "How will the behavior be demonstrated?",
+      "answer": "Exercise the missing product test, the 7 versus 10 failure and corrected result in a temporary adopter, plus required e2e, optional SKIP, declaration parity and unchanged historical evidence.",
+      "source": "progress/129-2026-12-21.md"
+    }
+  ]
+}

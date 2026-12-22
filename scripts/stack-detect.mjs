@@ -181,10 +181,25 @@ const GRADLE_TEST = process.platform === "win32" ? ".\\gradlew.bat test" : "sh .
 
 function readNodeScripts(cwd = ".") {
   try {
-    return JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")).scripts ?? {};
+    return JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8").replace(/^\uFEFF/, "")).scripts ?? {};
   } catch {
     return {};
   }
+}
+
+// npm runs the entire script, including any product tool chained after the graph check.
+// Identify that tool for evidence without running it a second time. Only the unmodified
+// harness entrypoint delegates to a detected non-Node stack.
+export function productTest(cwd = ".") {
+  const script = resolveLayer("node", "test", cwd).cmd;
+  const wrapper = /^node\s+(?:"[^"]*framework-check\.mjs"|\S*framework-check\.mjs)\s+test$/;
+  const steps = script.split(/\s*&&\s*/);
+  const chained = wrapper.test(steps[0]);
+  if (!chained && script) return { cmd: script, chained };
+  if (steps.some((step) => !wrapper.test(step))) return { cmd: script.slice(script.indexOf("&&") + 2).trim(), chained };
+  const runtime = detectRuntime(cwd);
+  if (runtime !== "node" && runtime !== "none") return { ...resolveLayer(runtime, "test", cwd), runtime };
+  return { cmd: "", skip: 'configure package.json "test" with "node scripts/framework-check.mjs test && node --test" or your test command' };
 }
 
 // Resolve the direct command for one verification layer in the detected stack.
