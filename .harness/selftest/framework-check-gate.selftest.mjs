@@ -292,6 +292,26 @@ test("verify-feature: a dependency whose layers changed after it passed blocks i
 // (2026-09-08 external review of a downstream adopter: a feature went
 // "passing" while its required layer printed only [SKIP] and did nothing.)
 
+test("verify-feature: npm aliases and Node flags cannot hide zero passes (feat-079 review)", () => {
+  for (const [cmd, scripts] of [
+    ["npm test", { test: "npm run test:unit", "test:unit": "node --test" }],
+    ["npm run test", { test: "node --enable-source-maps --test" }],
+    ["npm run e2e", { e2e: "npm run browser", browser: "node --test" }],
+    ["npm run test", { test: 'node -e "console.log(\'1 skipped in 0.01s\')"' }],
+  ]) {
+    const root = splitFeatureFixture([evidenceFeature({ layers: [{ label: "Required", cmd, repair: "Connect tests." }] })]);
+    try {
+      write(root, "package.json", JSON.stringify({ scripts }));
+      const result = verifyReviewed(root, ["feat-001"]);
+      assert.equal(result.exit, 1, result.output);
+      assert.match(result.output, /No product test passed/);
+      assert.equal(existsSync(path.join(root, ".harness/state/feat-001.json")), false);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
 test("verify-feature: npm test needs a real product test even with exit zero (feat-079)", () => {
   const root = splitFeatureFixture([evidenceFeature({ layers: [{ label: "Product", cmd: "npm test", repair: "Connect tests." }] })]);
   try {

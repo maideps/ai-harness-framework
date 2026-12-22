@@ -75,6 +75,14 @@ test("adoption: graph PASS cannot replace product tests or a declared e2e (feat-
     commitAll(root, "wire e2e");
     const verified = verifyReviewed(root, ["feat-002"]);
     assert.equal(verified.exit, 0, verified.output);
+    pkg.scripts.e2e = "node scripts/framework-check.mjs e2e && node --test calculation.test.cjs";
+    save();
+    commitAll(root, "chain the e2e tool after the harness");
+    const chained = verifyReviewed(root, ["feat-002"]);
+    assert.equal(chained.exit, 0, chained.output);
+    const e2e = JSON.parse(read(".harness/state/feat-002.json").evidence).layers.at(-1);
+    assert.equal(e2e.productCommand, "node --test calculation.test.cjs");
+    assert.equal(e2e.skipReported, false);
     assert.deepEqual(read(".harness/state/feat-001.json"), history);
   } finally {
     cleanup(root);

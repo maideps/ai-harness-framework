@@ -2059,6 +2059,15 @@ function adoptionMatrixScope(e2eArgs) {
 }
 
 function reportE2eStatus(e2eArgs = []) {
+  // npm runs the suite after this wrapper. An unconfigured-wrapper SKIP would
+  // mask that suite's result in a dedicated end-to-end layer.
+  if (!isFrameworkRepository() && process.env.npm_lifecycle_event === "e2e") {
+    const product = productTest(".", "e2e");
+    if (product.chained) {
+      console.log(`Product e2e: ${product.cmd}`);
+      return;
+    }
+  }
   // The adoption matrix is this repository's e2e layer (feat-004). It generates
   // throwaway adopter repos from the manifest and runs the harness in each.
   if (process.env.CW_SKIP_ADOPTION_MATRIX === "1") {
@@ -2134,6 +2143,14 @@ const LAYER_BANNERS = {
 
 const GRAPH_PASS = "Feature dependency graph and WIP contract are valid";
 
+// Read the reporter, since npm aliases and Node flags can hide the test runner.
+// Node's TAP and spec reporters give a pass count. pytest -q reports only the
+// outcomes present, and exits zero even when every test was skipped.
+function reportsNoPassingTests(line) {
+  return /^(?:#|ℹ)\s+pass 0\s*$/.test(line.trim())
+    || /^(?:=+ )?\d+ (?:skipped|xfailed|deselected)(?:, \d+ (?:skipped|xfailed|deselected|warnings?))* in [\d.]+s\b/.test(line.trim());
+}
+
 function testProject() {
   ensureFeatureGraph();
   ensureLaneWipContract();
@@ -2195,9 +2212,21 @@ function runLayer(layer, resolved) {
 
   try {
     if (layer === "test") console.log(`Product tests: ${cmd}`);
-    execSync(cmd, { stdio: "inherit", shell: true, env });
+    const pytest = stack === "python" && layer === "test";
+    const output = execSync(cmd, {
+      stdio: pytest ? ["inherit", "pipe", "inherit"] : "inherit",
+      shell: true, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024,
+    });
+    if (pytest) {
+      process.stdout.write(output);
+      if (output.split(/\r?\n/).some(reportsNoPassingTests)) {
+        console.log(`  [SKIP] ${banner}: pytest ran no passing tests (${cmd})`);
+        return;
+      }
+    }
     console.log(`  [PASS] ${banner} complete (${cmd})`);
   } catch (err) {
+    if (err.stdout) process.stdout.write(err.stdout);
     // pytest exits 5 when no tests were collected — not a failure, but nothing was verified
     // either, so it reports SKIP, never PASS (#97).
     if (stack === "python" && layer === "test" && err.status === 5) {
@@ -3553,7 +3582,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
       ensureLaneWipContract();
       pass(GRAPH_PASS);
     }
-    const productCommand = product?.cmd || (layer.cmd === "npm run e2e" ? resolveLayer("node", "e2e").cmd : "");
+    const productCommand = product?.cmd || (layer.cmd === "npm run e2e" ? productTest(".", "e2e").cmd : "");
     if (productCommand) console.log(`Product command: ${productCommand}`);
     console.log("");
 
@@ -3585,10 +3614,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
 
     const outputLines = stdout.split(/\r?\n/);
     if (outputLines.includes(`PASS: ${GRAPH_PASS}`)) pass(GRAPH_PASS);
-    // node --test exits zero for an empty suite and for an entirely skipped suite.
-    // Node 18 uses TAP (#), newer Node versions may use the spec reporter (ℹ).
-    const emptySuite = /(?:^|\s)node\s+--test\b/.test(productCommand || layer.cmd)
-      && outputLines.some((line) => /^(?:#|ℹ)\s+pass 0\s*$/.test(line.trim()));
+    const emptySuite = outputLines.some(reportsNoPassingTests);
     if (emptySuite) outputLines.push("[SKIP] No product test passed — check test discovery and skipped tests.");
     const skips = outputLines.filter((line) => line.includes("[SKIP]"));
     const reportedSkip = skips.length > 0;
