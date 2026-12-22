@@ -603,6 +603,38 @@ for (const indent of [0, 4]) {
   });
 }
 
+test("harness-upgrade --scripts-only: follow preview and restore from outside the checkout with a UTF-8 BOM (feat-078)", () => {
+  const parent = tempDir();
+  const root = path.join(parent, "my project");
+  const original = '\uFEFF{"scripts":{"test":"node --test"}}\n';
+  const run = (...args) => {
+    const cli = spawnSync(process.execPath, args, { cwd: parent, encoding: "utf8" });
+    assert.equal(cli.status, 0, cli.stderr);
+    return cli.stdout;
+  };
+  try {
+    write(root, "package.json", original);
+    adopt(root, { skipExisting: true });
+    const preview = run(path.join(HARNESS_ROOT, "scripts", "harness-upgrade.mjs"), "my project", "--scripts-only", "--dry-run");
+    assert.match(preview, /Would add harness commands/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), original);
+    const [, script, target] = /Apply with: node "([^"]+)" "([^"]+)" --scripts-only/.exec(preview) ?? [];
+    assert.ok(script && target, preview);
+    const applied = run(script, target, "--scripts-only");
+    const changed = readFileSync(path.join(root, "package.json"), "utf8");
+    assert.ok(changed.startsWith('\uFEFF{"scripts":{"test":"node --test",'));
+    assert.equal(JSON.parse(changed.slice(1)).scripts.activate, "node scripts/framework-check.mjs activate");
+    assert.match(run(script, target, "--scripts-only"), /skipped \(no changes\)/);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), changed);
+    const [, backup, id, dir] = /restore with: node "([^"]+)" restore (\S+) "([^"]+)"/.exec(applied) ?? [];
+    assert.ok(backup && id && dir, applied);
+    run(backup, "restore", id, dir);
+    assert.equal(readFileSync(path.join(root, "package.json"), "utf8"), original);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("harness-upgrade --scripts-only: keeps spaced one-line JSON and continued Make rules (feat-078)", () => {
   const pkg = '{ "name": "app", "scripts": { "test": "echo }" } }\n';
   const root = scriptsAdopter(pkg);

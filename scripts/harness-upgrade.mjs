@@ -227,18 +227,20 @@ export function migrateLegacySelfTests(root, files) {
   }
 }
 
+// npm and create-harness both accept a UTF-8 BOM in an existing package.json.
+function readPackageScripts(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")).scripts ?? {};
+  } catch {
+    return null;
+  }
+}
+
 // Harness commands (`node scripts/...`) the adopter's package.json does not define yet.
 // Only missing names count: adopters legitimately extend commands such as lint.
 export function missingHarnessScripts(root, harnessRoot = HARNESS_ROOT) {
-  const scripts = (file) => {
-    try {
-      return JSON.parse(readFileSync(file, "utf8")).scripts ?? {};
-    } catch {
-      return null;
-    }
-  };
-  const ours = scripts(path.join(harnessRoot, "package.json")) ?? {};
-  const theirs = scripts(path.join(root, "package.json"));
+  const ours = readPackageScripts(path.join(harnessRoot, "package.json")) ?? {};
+  const theirs = readPackageScripts(path.join(root, "package.json"));
   if (!theirs) return [];
   // check-full is an npm chain, not a node command, but `npm run check` needs it (feat-056).
   return Object.entries(ours)
@@ -287,6 +289,8 @@ export function missingMakeTargets(root, harnessRoot = HARNESS_ROOT) {
 // there is none). Full upgrades keep their original round-trip check. Commands alone can
 // also use the compact representation without introducing indentation or a final newline.
 function addHarnessScriptsText(text, missing, allowCompact) {
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  text = text.slice(bom.length);
   const eol = /\r?\n/.exec(text)?.[0] ?? "\n";
   const compact = allowCompact && !text.trimEnd().includes("\n");
   const indent = compact ? 0 : /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
@@ -305,7 +309,7 @@ function addHarnessScriptsText(text, missing, allowCompact) {
   if (typeof data.scripts !== "object" || Array.isArray(data.scripts)) return null;
   const needsComma = Object.keys(hasScripts ? data.scripts : data).length > 0;
   for (const { name, command } of missing) data.scripts[name] ??= command;
-  if (roundTrips) return print(data);
+  if (roundTrips) return bom + print(data);
 
   // Single-line JSON can have spaces around its separators. Insert before the closing
   // brace of the flat scripts map, then verify the result against the intended object.
@@ -316,7 +320,7 @@ function addHarnessScriptsText(text, missing, allowCompact) {
   const insert = hasScripts ? entries.slice(1, -1) : `"scripts":${entries}`;
   const edited = text.slice(0, end) + (needsComma ? "," : "") + insert + text.slice(end);
   try {
-    return JSON.stringify(JSON.parse(edited)) === JSON.stringify(data) ? edited : null;
+    return JSON.stringify(JSON.parse(edited)) === JSON.stringify(data) ? bom + edited : null;
   } catch {
     return null;
   }
@@ -394,12 +398,7 @@ export const RUNNER_CHECK = "node scripts/framework-check.mjs check";
 
 // null when nothing applies; otherwise { kind: "apply" | "manual", chain }.
 export function planCheckFullMigration(root) {
-  let scripts;
-  try {
-    scripts = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts;
-  } catch {
-    return null;
-  }
+  const scripts = readPackageScripts(path.join(root, "package.json"));
   if (!scripts || typeof scripts.check !== "string" || "check-full" in scripts || scripts.check === RUNNER_CHECK) return null;
   return { kind: SHIPPED_CHECK_CHAINS.includes(scripts.check) ? "apply" : "manual", chain: scripts.check };
 }
@@ -698,13 +697,14 @@ function main() {
     console.error(`harness-upgrade: ${err.message}`);
     process.exit(1);
   }
+  const scriptPath = (name) => process.cwd() === HARNESS_ROOT ? `scripts/${name}` : `"${path.join(HARNESS_ROOT, "scripts", name)}"`;
   console.log(`=== harness-upgrade: ${root}${dryRun ? " (dry run: nothing was written)" : ""} ===`);
   if (dryRun) {
     console.log("  Backup: none (dry run)");
   } else if (report.backup.skipped) {
     console.log(`  Backup: skipped (${report.backup.reason})`);
   } else {
-    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id} "${root}"`);
+    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node ${scriptPath("harness-backup.mjs")} restore ${report.backup.id} "${root}"`);
   }
   if (scriptsOnly) console.log("  Commands only. Agent manuals and other framework files stay untouched.");
   else printCoreReport(report);
@@ -735,7 +735,7 @@ function main() {
     console.log("");
   }
   if (scriptsOnly) {
-    if (dryRun) console.log(`  Nothing was written. Apply with: node scripts/harness-upgrade.mjs "${target}" --scripts-only`);
+    if (dryRun) console.log(`  Nothing was written. Apply with: node ${scriptPath("harness-upgrade.mjs")} "${target}" --scripts-only`);
     return;
   }
   if (report.checkWithoutArch.length > 0) {
@@ -770,7 +770,7 @@ function main() {
   }
   console.log("");
   if (dryRun) {
-    console.log(`  Nothing was written. Apply with: node scripts/harness-upgrade.mjs ${target}`);
+    console.log(`  Nothing was written. Apply with: node ${scriptPath("harness-upgrade.mjs")} "${target}"${applyScripts ? " --apply-scripts" : ""}`);
     return;
   }
   console.log(

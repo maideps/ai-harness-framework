@@ -137,6 +137,7 @@ Bootstrap-time rules currently verify:
 - the manifest classifies every tracked file (reusability seam)
 - feature declarations carry no leftover inline state — mutable fields live only in `.harness/state/<id>.json` shards
 - the harness's own code avoids two patterns behind past Windows bugs (D-025): `os.EOL` in scripts (arch-007) and the `[\/]` separator class in regexes (arch-008); command strings never give `node -e` an unquoted script with parentheses, which cmd.exe accepts and sh rejects (arch-009, feat-056); and the CI adopters receive pins every action to a commit SHA (arch-010, #144)
+- upgrade script discovery handles UTF-8 BOMs and suggested commands work outside the framework checkout (arch-011, arch-012)
 
 Adopting projects should add language- and framework-specific checks as the codebase grows.
 
