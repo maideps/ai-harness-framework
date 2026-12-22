@@ -537,10 +537,15 @@ function ensureSkillsUsed(sessions) {
   if (checked > 0) pass(`Session notes name only existing skills under Skills used (${checked} note${checked === 1 ? "" : "s"})`);
 }
 
+// AGENTS.md without its HTML comments: what is commented out is not an instruction.
+function agentsText() {
+  return normalizeEol(readText("AGENTS.md")).replace(/<!--[\s\S]*?-->/g, "");
+}
+
 // AGENTS.md is how agents learn to load skills through the recording command (feat-060).
 function ensureAgentsLoadSkillsByCommand() {
   if (!existsSync("AGENTS.md") || !existsSync("skills")) return;
-  if (!/npm run skill(?![\w-])/.test(readText("AGENTS.md"))) {
+  if (!/npm run skill(?![\w-])/.test(agentsText())) {
     fail("AGENTS.md must tell agents to load skills with npm run skill -- <name> (feat-060)");
   }
   pass("AGENTS.md tells agents to load skills with npm run skill");
@@ -566,25 +571,30 @@ function hasSkill(name) {
   return existsSync(path.join("skills", name, "SKILL.md"));
 }
 
-// AGENTS.md's text under a "## " heading, without HTML comments; "" when it has no such section.
+// AGENTS.md's text under a "## " heading; "" when it has no such section.
 function agentsSection(heading) {
-  const text = normalizeEol(readText("AGENTS.md")).replace(/<!--[\s\S]*?-->/g, "");
-  return text.split(/\n## /).find((part) => part.startsWith(`${heading}\n`)) ?? "";
+  return agentsText().split(/\n## /).find((part) => part.startsWith(`${heading}\n`)) ?? "";
 }
 
-// AGENTS.md names every shipped skill in the list under "## Skills", so an agent knows what it can
-// load. When to use each one is the skill's own description, which `npm run skill` and Claude
-// Code's native list already print (feat-080, D-083). Project skills an adopter adds are not
-// required there, but a name in the list must be a skill folder.
+// The skills a list entry or table row starts with, after an optional label: "- Before a feature:
+// `shape`, `clarify`", "1. `shape` — when ...", "| `shape` | when |".
+const SKILL_ENTRY = /^\s*(?:[-*+]|\d+[.)]|\|)\s+(?:[^`\n:]*:\s*)?((?:`[a-z][\w-]*`(?:,\s*|\s+and\s+)?)+)(?=\s*(?:$|[—–|:.(-]))/gm;
+
+// AGENTS.md names every shipped skill under "## Skills", so an agent knows what it can load. When
+// to use each one is the skill's own description, which `npm run skill` and Claude Code's native
+// list already print (feat-080, D-083). Project skills an adopter adds are not required there,
+// but a name listed there must be a skill folder.
 function ensureAgentsNamesSkills() {
   if (!existsSync("AGENTS.md") || !existsSync("skills") || !existsSync(".harness/manifest.json")) return;
   const shipped = readJson(".harness/manifest.json").shippedSkills;
   if (!Array.isArray(shipped)) return;
-  const items = agentsSection("Skills").split("\n").filter((line) => line.startsWith("- "));
-  const listed = new Set(items.flatMap((line) => [...line.matchAll(/`([a-z][\w-]*)`/g)].map((match) => match[1])));
+  const section = agentsSection("Skills");
+  const names = (text) => [...text.matchAll(/`([a-z][\w-]*)`/g)].map((match) => match[1]);
+  const named = new Set(names(section));
+  const listed = new Set([...section.matchAll(SKILL_ENTRY)].flatMap((match) => names(match[1])));
   const problems = [
     ...[...listed].filter((name) => !hasSkill(name)).map((name) => `AGENTS.md skills list names ${name}, which is not a skill folder under skills/`),
-    ...shipped.filter((name) => hasSkill(name) && !listed.has(name)).map((name) => `AGENTS.md skills list must name the ${name} skill`),
+    ...shipped.filter((name) => hasSkill(name) && !named.has(name)).map((name) => `AGENTS.md skills list must name the ${name} skill, as \`${name}\``),
   ];
   if (problems.length > 0) fail(problems.join("\n       "));
   pass(`AGENTS.md names each shipped skill (${shipped.length} skills)`);
@@ -595,12 +605,17 @@ function ensureAgentsNamesSkills() {
 // `npm run check`, which runs only lint for a docs-only change. It checks that each rule is
 // present; whether its wording still says the right thing is for review.
 const AGENTS_SAFEGUARDS = [
+  ["Startup Workflow", "confirm the working directory and read this file", /`pwd` and read this file completely/],
   ["Startup Workflow", "read docs/STANDARDS.md", /Read `docs\/STANDARDS\.md` at every session start/],
   ["Startup Workflow", "run ./init.sh", /Run `\.\/init\.sh`/],
   ["Startup Workflow", "follow the session brief", /Follow the session brief/],
+  ["Startup Workflow", "know the skills", /does not already list this repository's skills, run `npm run skill`/],
+  ["Startup Workflow", "check for parallel work", /`npm run lane-suggest`[^\n]*to a human/],
+  ["Startup Workflow", "review recent commits", /`git log --oneline/],
   ["Working Rules", "a human approves scope", /A human approves scope/],
   ["Working Rules", "clarify before activating", /npm run clarify[^\n]*npm run activate/],
   ["Working Rules", "WIP=1", /WIP=1[^\n]*one active feature/],
+  ["Working Rules", "parallel lanes need human approval", /Parallel lanes need human approval/],
   ["Working Rules", "the declared behavior is the spec", /The declared behavior is the spec/],
   ["Working Rules", "independent review before the gate", /npm run review[^\n]*did not write the change[^\n]*Only a person uses `--skip-review`/],
   ["Constraints", "MUST run the check before every commit", /\*\*MUST\*\* run `npm run check` before every commit/],
@@ -618,9 +633,10 @@ const AGENTS_SAFEGUARDS = [
   ["Autonomy", "autonomy: merge", /\*\*merge\*\*/],
   ["Autonomy", "never merge by hand past a red check", /Never merge by hand/],
   ["Autonomy", "autonomy: continue", /\*\*continue\*\*/],
-  ["Autonomy", "autonomy: freshSessionPerFeature", /\*\*freshSessionPerFeature\*\*/],
+  ["Autonomy", "autonomy: freshSessionPerFeature", /\*\*freshSessionPerFeature\*\*[^\n]*cannot, stop and report the prompt/],
   ["Autonomy", "autonomy: new scope needs a person", /New scope always needs a person/],
   ["Autonomy", "autonomy: only a person starts run-plan", /Only a person starts `npm run run-plan`/],
+  ["Boundaries and Escalation", "ask when a requirement is unclear", /Requirement unclear[^\n]*then ask/],
   ["Boundaries and Escalation", "escalate a repeated failure", /same failure twice[^\n]*ask a human/],
   ["End of Session", "end the session with session-handoff and clean-check", /`session-handoff`[^\n]*npm run clean-check/],
   ["End of Session", "stop when context runs low", /running low on context/],
@@ -635,29 +651,43 @@ function ensureAgentsSafeguards() {
   pass(`AGENTS.md keeps its mandatory safeguards (${safeguards.length})`);
 }
 
+// Folders git ignores that the harness fills as it runs; the manifest's instance folders are the
+// tracked ones. AGENTS.md may name a path in either before it exists.
+const RUNTIME_DIRS = [".harness/logs/", ".harness/traces/", ".harness/backups/"];
+// A file name on its own in backticks. Not .js, because product names (Next.js) look the same, nor
+// a name that starts with "." or "_", which reads as a suffix (.d.ts, _test.go).
+const BARE_FILE = /^[a-z0-9][\w.-]*\.(?:md|jsonc?|sh|ps1|ya?ml|toml|mjs|cjs|tsx?|jsx|py|go|rs)$/i;
+
 // AGENTS.md sends agents to commands, skills and files for detail, so each one it names must exist
-// (feat-080, D-083). A path under a directory the manifest lists as instance, or under
-// .harness/logs/, may not exist yet: the harness creates those as it is used.
+// (feat-080, D-083). A path outside the repository (../) cannot be checked from here.
 function ensureAgentsReferences() {
   if (!existsSync("AGENTS.md")) return;
   const manifest = existsSync(".harness/manifest.json") ? readJson(".harness/manifest.json") : {};
-  const later = [".harness/logs/", ...(manifest.instance ?? []).filter((entry) => entry.endsWith("/"))];
-  const exists = (file) => existsSync(file) || later.some((dir) => `${file.replace(/^\.\//, "")}/`.startsWith(dir));
-  const listed = gitCapture(["ls-files", "--cached", "--others", "--exclude-standard"]) ?? "";
-  const basenames = new Set(listed.split(/\r?\n/).map((file) => path.posix.basename(file)));
+  const later = [...RUNTIME_DIRS, ...(manifest.instance ?? []).filter((entry) => entry.endsWith("/"))];
+  const exists = (file) => existsSync(file) || file.startsWith("../") || later.some((dir) => `${file.replace(/^\.\//, "")}/`.startsWith(dir));
+  // A bare name may stand for a file in a subfolder (SKILL.md).
+  const files = (gitCapture(["ls-files", "--cached", "--others", "--exclude-standard"]) ?? "").split(/\r?\n/);
+  const basenames = new Set(files.map((file) => path.posix.basename(file)));
+  // The runner's modes are the cases of its own switch.
+  const modes = new Set([...readFileSync(fileURLToPath(import.meta.url), "utf8").matchAll(/^  case "([\w:-]+)":/gm)].map((match) => match[1]));
 
   const markdown = scanMarkdown(readText("AGENTS.md"));
-  const broken = brokenReferences(markdown, { ...commandNames(), exists });
+  const broken = brokenReferences(markdown, { ...commandNames(), exists, fencedPaths: true });
   const missingCommand = broken.some(([, message]) => / names a (script|target) /.test(message));
+  const skill = (index, name) => {
+    if (!hasSkill(name)) broken.push([index, `\`${name}\` is not a skill folder under skills/`]);
+  };
   for (const [index, snippet] of markdown.code) {
-    // A bare file name (DECISIONS.md) may stand for a file in a subfolder (SKILL.md).
-    if (/^[\w.-]+\.(md|json|sh|ya?ml)$/i.test(snippet) && !README_PLACEHOLDER.test(snippet) && !existsSync(snippet) && !basenames.has(snippet)) {
-      broken.push([index, `\`${snippet}\` does not exist in the repository`]);
+    if (BARE_FILE.test(snippet) && !README_PLACEHOLDER.test(snippet) && !existsSync(snippet) && !basenames.has(snippet)) broken.push([index, `\`${snippet}\` does not exist in the repository`]);
+    for (const [, name] of snippet.matchAll(/(?:npm run skill -- |make skill NAME=)([a-z][\w-]*)/g)) skill(index, name);
+    for (const [named, name] of snippet.matchAll(/framework-check\.mjs ([a-z][\w:-]*)/g)) {
+      if (!modes.has(name)) broken.push([index, `"${named}" names a mode the runner does not have`]);
     }
   }
   for (const [index, line] of markdown.prose) {
-    const named = [...line.matchAll(/`([a-z][\w-]*)` skill\b/g), ...line.matchAll(/npm run skill -- ([a-z][\w-]*)/g)];
-    for (const [, name] of named) if (!hasSkill(name)) broken.push([index, `\`${name}\` is not a skill folder under skills/`]);
+    for (const [, list] of line.matchAll(/((?:`[a-z][\w-]*`(?:, and |, or |, | and | or )?)+) skills?\b/g)) {
+      for (const [, name] of list.matchAll(/`([^`]+)`/g)) skill(index, name);
+    }
   }
   if (broken.length > 0) {
     const problems = broken.sort((a, b) => a[0] - b[0]).map(([index, message]) => `AGENTS.md:${index + 1}: ${message}`);
@@ -1703,9 +1733,9 @@ function ensureCommandSurfaces() {
   if (readText("docs/HARNESS.md") !== expectedDocs) {
     fail("docs/HARNESS.md is out of date — run npm run harness-docs");
   }
-  const agents = readText("AGENTS.md");
-  for (const route of ["npm run help", "docs/HARNESS.md"]) {
-    if (!agents.includes(route)) fail(`AGENTS.md must lead to the commands: it does not name ${route}`);
+  const agents = agentsText();
+  for (const [route, named] of [["npm run help", /npm run help(?![\w-])/], ["docs/HARNESS.md", /docs\/HARNESS\.md/]]) {
+    if (!named.test(agents)) fail(`AGENTS.md must lead to the commands: it does not name ${route}`);
   }
   pass("README links to the current command reference and AGENTS.md leads to it and to npm run help");
 }
@@ -1759,12 +1789,14 @@ const README_PLACEHOLDER = /[<>*{}$]|\.\.\.|\bN{2,}\b|\bY{4}\b|\bX{2,}\b/;
 const README_SHELL_FENCE = /^(|bash|sh|shell|zsh|console|shell-session|powershell|ps1|pwsh|cmd|bat)$/i;
 
 // A document's headings, prose lines and code (inline spans and shell fences), each with the index
-// of its line. README.md and AGENTS.md are read the same way.
+// of its line; a fence's lines also carry the fence's index. README.md and AGENTS.md are read the
+// same way.
 function scanMarkdown(text) {
   // Blank out HTML comments, keeping line numbers.
   const lines = text.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, "")).split(/\r?\n/);
   let fenced = false;
   let shellFence = false;
+  let opened;
   const headings = [];
   const prose = [];
   const code = [];
@@ -1773,10 +1805,11 @@ function scanMarkdown(text) {
     if (fence) {
       fenced = !fenced;
       shellFence = fenced && README_SHELL_FENCE.test(fence[1]);
+      opened = index;
       return;
     }
     if (fenced) {
-      if (shellFence) code.push([index, line.replace(/(^|\s)#.*$/, "")]); // a shell comment is not a command
+      if (shellFence) code.push([index, line.replace(/(^|\s)#.*$/, ""), opened]); // a shell comment is not a command
       return;
     }
     const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
@@ -1820,13 +1853,37 @@ function commandNames() {
   return { scripts, targets };
 }
 
-// Commands, links and paths a document names that the repository does not have, as [line index, message].
-function brokenReferences({ prose, code }, { scripts = null, targets = null, exists = existsSync } = {}) {
+// A document's code as single commands that run at the repository root. `cd web`, when the
+// repository has web/, aims the rest of its span or fence at that folder's own scripts and files.
+function rootCommands(code, exists) {
+  const commands = [];
+  let fence;
+  let elsewhere = false;
+  for (const [index, snippet, opened] of code) {
+    if (opened === undefined || opened !== fence) elsewhere = false;
+    fence = opened;
+    for (const command of snippet.split(/&&|\|\||[;|&]/)) {
+      const cd = /^[\s($>]*cd\s+([^\s)]+)/.exec(command);
+      if (cd) elsewhere ||= exists(cd[1]);
+      else if (!elsewhere) commands.push([index, command]);
+    }
+  }
+  return commands;
+}
+
+// Options that point npm, pnpm, yarn or make at another package.
+const OTHER_PACKAGE = /\s(?:-w|--workspaces?|--prefix|--filter|-F|-C|--dir|--cwd)(?=[\s=]|$)/;
+
+// Commands, links and paths a document names that the repository does not have, as [line index,
+// message]. Paths are read from inline code, and from shell fences too with fencedPaths.
+function brokenReferences({ prose, code }, { scripts = null, targets = null, exists = existsSync, fencedPaths = false } = {}) {
   const problems = [];
   const at = (index, message) => problems.push([index, message]);
-  for (const [index, snippet] of code) {
+  const commands = rootCommands(code, exists);
+  for (const [index, snippet] of commands) {
+    if (OTHER_PACKAGE.test(snippet.split(/\s--(?=\s|$)/)[0])) continue;
     if (scripts) {
-      for (const match of snippet.matchAll(/\b(?:npm|pnpm|yarn) run(?: -s| --silent)? ([\w:.-]+)/g)) {
+      for (const match of snippet.matchAll(/\b(?:npm|pnpm|yarn) run(?: -s| --silent)? (\w[\w:.-]*)/g)) {
         if (!scripts.has(match[1])) at(index, `"${match[0]}" names a script package.json does not define`);
       }
       for (const match of snippet.matchAll(/\bnpm (test|start)\b/g)) {
@@ -1839,20 +1896,21 @@ function brokenReferences({ prose, code }, { scripts = null, targets = null, exi
       }
     }
   }
-  for (const [index, line] of prose) {
-    for (const span of line.matchAll(/`([^`]+)`/g)) {
-      for (const word of span[1].split(/\s+/)) {
-        const candidate = word.replace(/[,;:)]+$/, "");
-        if (!/^(?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]*)+$/.test(candidate) || README_PLACEHOLDER.test(candidate) || candidate.includes("://")) continue;
-        // Routes (/health/live) never match above. A term whose first segment is not in the
-        // repository (application/json, openai/gpt-4o-mini) is still a path claim when it reads as
-        // one: explicitly relative, a directory with a trailing slash, or a file with an extension.
-        // A typo or a renamed root directory is then reported instead of skipped (#65).
-        const pathLike = /^\.{1,2}\/|\/$|\.[A-Za-z][A-Za-z0-9]*$/.test(candidate);
-        if (!pathLike && !exists(candidate.replace(/^\.\//, "").split("/")[0])) continue;
-        if (!exists(candidate.replace(/\/$/, ""))) at(index, `\`${candidate}\` does not exist in the repository`);
-      }
+  const spans = prose.flatMap(([index, line]) => [...line.matchAll(/`([^`]+)`/g)].map((span) => [index, span[1]]));
+  for (const [index, snippet] of fencedPaths ? commands : spans) {
+    for (const word of snippet.split(/\s+/)) {
+      const candidate = word.replace(/[,;:)]+$/, "");
+      if (!/^(?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]*)+$/.test(candidate) || README_PLACEHOLDER.test(candidate) || candidate.includes("://")) continue;
+      // Routes (/health/live) never match above. A term whose first segment is not in the
+      // repository (application/json, openai/gpt-4o-mini) is still a path claim when it reads as
+      // one: explicitly relative, a directory with a trailing slash, or a file with an extension.
+      // A typo or a renamed root directory is then reported instead of skipped (#65).
+      const pathLike = /^\.{1,2}\/|\/$|\.[A-Za-z][A-Za-z0-9]*$/.test(candidate);
+      if (!pathLike && !exists(candidate.replace(/^\.\//, "").split("/")[0])) continue;
+      if (!exists(candidate.replace(/\/$/, ""))) at(index, `\`${candidate}\` does not exist in the repository`);
     }
+  }
+  for (const [index, line] of prose) {
     for (const link of line.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
       const target = link[1];
       if (/^([a-z]+:|#)/i.test(target) || README_PLACEHOLDER.test(target)) continue;
@@ -4833,25 +4891,24 @@ function runVerifyChain() {
 }
 
 function printHelp() {
-  console.log("Available targets (every make target is mirrored by an npm script):");
+  console.log("Commands, each a make target and an npm script (make <target>, npm run <target>):");
   console.log("");
   console.log("  setup          Install all dependencies from scratch");
   console.log("  dev            Start local development server");
-  console.log("  check          Full verification: lint → check-arch → typecheck → test → build → e2e → verify-all → quality");
+  console.log("  check [FULL=1]   Run check-full, or only lint when the change touches only documentation (other layers SKIP)");
+  console.log("  check-full       Every layer in order: lint, check-arch, typecheck, test, build, e2e, verify-all, quality");
   console.log("  lint           Layer 1: static analysis");
   console.log("  typecheck      Layer 1b: type checking");
   console.log("  test           Layer 2: runtime tests");
   console.log("  build          Layer 3: build verification");
-  console.log("  e2e [--full]   Layer 3b: end-to-end tests (here: the adoption matrix, when the change touches adoption)");
+  console.log("  e2e            Layer 3b: end-to-end tests (here: the adoption matrix, when the change touches adoption)");
   console.log("  quality        Opt-in metric gates from .harness/quality.json (coverage, mutation, …)");
   console.log("  check-arch     Architecture constraint enforcement");
   console.log("  verify-feature F=<id> [SKIP_REVIEW=1]  Run all verification layers for a feature (commit its code first; needs .harness/reviews/<id>.md)");
   console.log("  review F=<id>          Print the brief a reviewer who did not write the change needs, and where the review goes");
   console.log("  shape IDEA=\"<idea>\"     Before a feature is declared: related features, decisions and files, and the questions to ask");
   console.log("  clarify F=<id> [RECORD=<file>]  Print a feature's clarify checklist and flags, or record the answers");
-  console.log("  activate F=<id>        Activate a feature when dependencies allow and its clarifications are recorded");
-  console.log("  check [FULL=1]   Run check-full, or only lint when the change touches only documentation (other layers SKIP)");
-  console.log("  check-full       Every layer in order: lint, check-arch, typecheck, test, build, e2e, verify-all, quality");
+  console.log("  activate F=<id> [SKIP_CLARIFY=1]  Activate a feature when dependencies allow and its clarifications are recorded");
   console.log("  evidence-check [BASE=<ref>]  Fail if a feature passing on this branch changed code after its evidence commit");
   console.log("  lane-new F=<id>   Create a sibling git worktree lane on branch lane/<id>");
   console.log("  lane-list         List local lane/* branches, their feature, state, worktree");
@@ -4863,17 +4920,12 @@ function printHelp() {
   console.log("  vcr            check (architecture rules included) + record trail");
   console.log("  session-start  Record session start");
   console.log("  session-end    Record session end");
-  console.log("  selftest [--full]  Environment smoke test (./init.sh runs it); --full runs every harness self-test");
   console.log("  pr               Push this branch and open its pull request; with merge auto in .harness/autonomy.json, enable auto-merge");
   console.log("  next             The next unblocked planned feature and the prompt that starts its session (or: the plan is done)");
   console.log("  run-plan MAX=<n> [BUDGET=<usd>]  For a person: run up to n headless Claude Code sessions, one per feature, with next's prompt (spends tokens)");
   console.log("  context-cost     About how many tokens an agent reads to start a session, part by part; lint caps it at startupTokenBudget");
   console.log("  skill [NAME=<name>]  Print a skill's SKILL.md and record the load (no name lists the skills)");
   console.log("  skills-sync      Write .claude/skills/<name>/SKILL.md for every skill, so Claude Code offers it as /name");
-  console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
-  console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
-  console.log("  progress-update  Regenerate the progress state and session index");
-  console.log("  progress-migrate  Move a single-file PROGRESS.md into progress/ and generate the dashboard");
   console.log("  clean-check    Pre-commit clean state verification");
   console.log("  hooks-install  Opt in to the harness git hooks (lint + check-arch on commit, commit-message rules, no push to the default branch)");
   console.log("  hooks-uninstall  Remove the harness git hooks (git's default hooks folder again)");
@@ -4891,14 +4943,23 @@ function printHelp() {
   console.log("  harness-docs     Regenerate docs/HARNESS.md from the Makefile and package.json (npm only)");
   console.log("  help           Show this help");
   console.log("");
-  console.log("Make form:  make <target>            npm form:  npm run <target>");
   console.log("npm arguments go after --:");
-  console.log("  npm run <command> -- <id>   verify-feature [--skip-review], review, clarify [--record <file>], activate, lane-new, lane-land, lane-drop");
-  console.log("  npm run <command> -- <backup-id> [<dir>]   backup-pin, backup-unpin, backup-restore");
+  console.log("  npm run verify-feature -- <id> [--skip-review] [--allow-dirty]    npm run activate -- <id> [--skip-clarify]");
+  console.log("  npm run clarify -- <id> [--record <file>]    npm run review -- <id>    npm run lane-new | lane-land | lane-drop -- <id>");
   console.log("  npm run add-feature -- <id> <name> [--behavior <text>] [--verification <text>] [--depends a,b] [--layer label=cmd]");
-  console.log("  npm run shape -- \"<idea>\"    npm run skill -- <name>    npm run skill-usage -- --days <n>    npm run evidence-check -- --base <ref>");
+  console.log("  npm run shape -- \"<idea>\"    npm run skill -- <name>    npm run evidence-check -- --base <ref>");
   console.log("  npm run check -- --full    npm run e2e -- --full    npm run run-plan -- --max <n> [--budget-usd <x>]");
+  console.log("  npm run report -- [--days <n>] [--json]    npm run skill-usage -- [--days <n>] [--json]    npm run sweep -- --older-than <days>");
   console.log("  npm run create-harness -- <dir> [--with <component>]    npm run harness-upgrade -- <dir> [--dry-run] [--scripts-only | --apply-scripts]");
+  console.log("  npm run harness-audit -- [<dir>]    npm run backup-list -- [<dir>]    npm run backup-pin | backup-unpin | backup-restore -- <backup-id> [<dir>]");
+  console.log("Only a person decides --skip-review or --skip-clarify; --allow-dirty records evidence bound to no commit, for a trial run.");
+  console.log("");
+  console.log("Without a make target or npm script, as node scripts/framework-check.mjs <command>:");
+  console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
+  console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
+  console.log("  progress-update  Regenerate the progress state and session index");
+  console.log("  progress-migrate  Move a single-file PROGRESS.md into progress/ and generate the dashboard");
+  console.log("  selftest [--full]  Environment smoke test (./init.sh runs it); --full runs every harness self-test");
 }
 
 switch (mode) {

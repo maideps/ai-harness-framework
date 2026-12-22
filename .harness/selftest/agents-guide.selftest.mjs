@@ -31,12 +31,17 @@ const shipped = () => readFileSync(path.join(ROOT, "AGENTS.md"), "utf8").replace
 // [a line AGENTS.md must have, what lint must say when that line is gone]. Written from the
 // declared behavior, not from the runner's list, so a safeguard dropped from both still fails here.
 const SAFEGUARDS = [
+  ["**Confirm working directory**", "confirm the working directory and read this file"],
   ["Read `docs/STANDARDS.md` at every session start", "read docs/STANDARDS.md"],
   ["**Run `./init.sh`**", "run ./init.sh"],
   ["**Follow the session brief**", "follow the session brief"],
+  ["**Know the skills**", "know the skills"],
+  ["**Check for parallel work**", "check for parallel work"],
+  ["**Review recent commits**", "review recent commits"],
   ["**A human approves scope**", "a human approves scope"],
   ["**Clarify before activating**", "clarify before activating"],
   ["**WIP=1**", "WIP=1"],
+  ["**WIP=1**", "parallel lanes need human approval"],
   ["**The declared behavior is the spec**", "the declared behavior is the spec"],
   ["**Independent review before the gate**", "independent review before the gate"],
   ["run `npm run check` before every commit", "MUST run the check before every commit"],
@@ -49,6 +54,7 @@ const SAFEGUARDS = [
   ["clean up at every session end", "MUST clean up at session end"],
   ["runs every layer in order", "the layer order"],
   ["SKIP does not", "SKIP is not verified"],
+  ["A feature is done only when", "when a feature is done"],
   ["Files are the source of truth", "files are the source of truth"],
   ["- **merge**:", "autonomy: merge"],
   ["- **merge**:", "never merge by hand past a red check"],
@@ -58,6 +64,7 @@ const SAFEGUARDS = [
   ["- **stopFor**:", "autonomy: stop for destructive"],
   ["New scope always needs a person", "autonomy: new scope needs a person"],
   ["Only a person starts `npm run run-plan`", "autonomy: only a person starts run-plan"],
+  ["Requirement unclear", "ask when a requirement is unclear"],
   ["The same failure twice", "escalate a repeated failure"],
   ["Follow the `session-handoff` skill", "end the session with session-handoff and clean-check"],
   ["**If running low on context**", "stop when context runs low"],
@@ -68,6 +75,10 @@ test("lint: removing any mandatory safeguard from AGENTS.md fails and names it (
   try {
     const baseline = run(root, "lint:agents-safeguards");
     assert.equal(baseline.exit, 0, baseline.output);
+    // Every safeguard lint knows has a removal case here: four of the five stops share a line, so
+    // they are removed one by one below.
+    const names = new Set([...SAFEGUARDS.map(([, name]) => name), "redeclare", "gate-fails-twice", "ci-fails-twice"]);
+    assert.match(baseline.output, new RegExp(`mandatory safeguards \\(${names.size}\\)`));
     const text = shipped();
     for (const [needle, name] of SAFEGUARDS) {
       const lines = text.split("\n");
@@ -87,6 +98,7 @@ test("lint: removing any mandatory safeguard from AGENTS.md fails and names it (
       ["`destructive`", "autonomy: stop for destructive"],
       ["Only a person uses `--skip-review`", "independent review before the gate"],
       ["Never merge by hand", "never merge by hand past a red check"],
+      ["where it cannot, stop and report the prompt", "autonomy: freshSessionPerFeature"],
     ]) {
       assert.ok(text.includes(phrase), phrase);
       // The Working Rules name redeclare too; only the Autonomy section's list is the limit.
@@ -147,6 +159,12 @@ test("lint: AGENTS.md must lead to npm run help and docs/HARNESS.md, and need no
     result = run(root, "lint:command-surfaces");
     assert.equal(result.exit, 1);
     assert.match(result.output, /AGENTS\.md must lead to the commands: it does not name docs\/HARNESS\.md/);
+    // npm run helper is another command, and a comment leads nowhere.
+    write(root, "AGENTS.md", "# Agents\n\n`npm run helper`, `docs/HARNESS.md`\n");
+    assert.match(run(root, "lint:command-surfaces").output, /does not name npm run help/);
+    write(root, "AGENTS.md", "# Agents\n\n<!-- npm run help, docs/HARNESS.md, npm run skill -- <name> -->\n");
+    assert.match(run(root, "lint:command-surfaces").output, /does not name npm run help/);
+    assert.equal(run(root, "lint:agents-skill-command").exit, 1);
   } finally {
     cleanup(root);
   }
@@ -164,6 +182,37 @@ test("npm run help describes every make target and npm script the harness ships 
   assert.deepEqual(undescribed, []);
 });
 
+test("npm run help lists only commands that run, each once, with the arguments they take (feat-080)", frameworkOnly, () => {
+  const help = run(ROOT, "help").stdout;
+  const makefile = readFileSync(path.join(ROOT, "Makefile"), "utf8").replace(/\r\n/g, "\n");
+  const known = new Set([...makefile.matchAll(/^([A-Za-z][\w-]*):/gm)].map((match) => match[1]));
+  for (const script of Object.keys(JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts)) known.add(script);
+  const [commands, runner] = help.split("node scripts/framework-check.mjs <command>");
+  assert.ok(runner, "help lists the runner's own commands apart");
+  const entries = (text) => [...text.matchAll(/^  ([a-z][\w-]*)(?= ).*$/gm)].filter((match) => match[1] !== "npm");
+  const names = entries(commands).map((match) => match[1]);
+  assert.deepEqual(names.filter((name) => !known.has(name)), []);
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+  // Every variable a make target reads is on that target's line.
+  for (const [, target, recipe] of makefile.matchAll(/^([A-Za-z][\w-]*):.*\n((?:\t.*\n?)*)/gm)) {
+    const line = entries(commands).find((match) => match[1] === target)[0];
+    for (const [, variable] of recipe.matchAll(/\$\((?:if \$\()?([A-Z_]+)\)/g)) assert.ok(line.includes(`${variable}=`), `${target}: ${variable}`);
+  }
+  for (const flag of ["--allow-dirty", "--skip-clarify", "--days", "--json", "--older-than", "--base", "--record"]) assert.ok(help.includes(flag), flag);
+  // The runner's own commands are neither make targets nor npm scripts, and each one is a mode.
+  const modes = entries(runner).map((match) => match[1]);
+  assert.ok(modes.includes("progress-new"));
+  assert.deepEqual(modes.filter((name) => known.has(name)), []);
+  const root = project();
+  try {
+    write(root, "AGENTS.md", `# Agents\n\n${modes.map((name) => `\`node scripts/framework-check.mjs ${name}\``).join(", ")}\n`);
+    const result = run(root, "lint:agents-references");
+    assert.equal(result.exit, 0, result.output);
+  } finally {
+    cleanup(root);
+  }
+});
+
 // ---- Broken references ----
 
 test("lint: AGENTS.md may name only commands, skills and files that exist (feat-080)", () => {
@@ -178,6 +227,16 @@ test("lint: AGENTS.md may name only commands, skills and files that exist (feat-
       ["See [the guide](docs/NOPE.md).", /AGENTS\.md:3: the link to docs\/NOPE\.md points to a file that does not exist/],
       ["Follow the `no-such-skill` skill.", /AGENTS\.md:3: `no-such-skill` is not a skill folder under skills\//],
       ["Load it with `npm run skill -- no-such-skill`.", /AGENTS\.md:3: `no-such-skill` is not a skill folder under skills\//],
+      ["Load the `review` and `nope` skills.", /AGENTS\.md:3: `nope` is not a skill folder under skills\//],
+      ["```bash\nnpm run skill -- no-such-skill\n```", /AGENTS\.md:4: `no-such-skill` is not a skill folder under skills\//],
+      ["```bash\nnode scripts/no-such.mjs\n```", /AGENTS\.md:4: `scripts\/no-such\.mjs` does not exist/],
+      ["```\ncat docs/NOPE.md\n```", /AGENTS\.md:4: `docs\/NOPE\.md` does not exist/],
+      ["Edit `no-such.mjs`.", /AGENTS\.md:3: `no-such\.mjs` does not exist/],
+      ["Edit `no-such.py`.", /AGENTS\.md:3: `no-such\.py` does not exist/],
+      ["Edit `no-such.toml`.", /AGENTS\.md:3: `no-such\.toml` does not exist/],
+      ["Run `node scripts/framework-check.mjs no-such-mode`.", /AGENTS\.md:3: "framework-check\.mjs no-such-mode" names a mode the runner does not have/],
+      // The folder is another package only when the repository has it.
+      ["Run `cd no-such-folder && npm run no-such-script`.", /AGENTS\.md:3: "npm run no-such-script"/],
     ];
     for (const [line, expected] of cases) {
       write(root, "AGENTS.md", `# Agents\n\n${line}\n`);
@@ -210,6 +269,29 @@ test("lint: a missing harness command points to harness-upgrade --scripts-only (
   }
 });
 
+test("lint: commands and paths of another package or outside the repository are not broken references (feat-080)", () => {
+  const root = project();
+  try {
+    write(root, "web/package.json", JSON.stringify({ scripts: { "dev-web": "echo web" } }));
+    const lines = [
+      "`npm run --workspace=web dev-web`", "`npm run dev-web -w web`", "`npm run dev-web --prefix web`", "`npm run --prefix web dev-web`",
+      "`pnpm run --filter web dev-web`", "`cd web && npm run dev-web`", "`cd web && make dev-web`", "`make -C web dev-web`",
+      "```bash\ncd web\nnpm run dev-web\nnode src/main.mjs\n```",
+      "`node ../framework/scripts/harness-upgrade.mjs`", "[issues](../../issues)", "Built with `Next.js`", "Types end in `.d.ts`, tests in `_test.go`",
+    ];
+    for (const line of lines) {
+      write(root, "AGENTS.md", `# Agents\n\n${line}\n`);
+      const result = run(root, "lint:agents-references");
+      assert.equal(result.exit, 0, `${line}: ${result.output}`);
+    }
+    // Only that span or fence is aimed at the other package.
+    write(root, "AGENTS.md", "# Agents\n\n`cd web && npm run dev-web`, then `npm run dev-web`\n");
+    assert.equal(run(root, "lint:agents-references").exit, 1);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("lint: placeholders and paths the harness creates later are not broken references (feat-080)", () => {
   const root = project();
   try {
@@ -219,6 +301,7 @@ test("lint: placeholders and paths the harness creates later are not broken refe
       "",
       "Notes go to `progress/` as `progress/NNN-YYYY-MM-DD.md`; reviews to `.harness/reviews/<id>.md`.",
       "State is `.harness/state/<id>.json`, logs are in `.harness/logs/init/`, branches are `lane/<feature-id>`.",
+      "Upgrades back up to `.harness/backups/`; a trace is `.harness/traces/session-start.json`.",
       "",
     ].join("\n"));
     const result = run(root, "lint:agents-references");

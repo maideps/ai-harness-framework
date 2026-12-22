@@ -1334,17 +1334,33 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 
 **Date:** 2026-12-22
 **Status:** accepted
-**Context:** AGENTS.md was 5,796 of the 8,192 estimated tokens a session read to start here. Much of it was a copy. It listed 49 commands that docs/HARNESS.md and `npm run help` also list, and repeated 14 skill descriptions that `npm run skill` prints and Claude Code already lists by itself, because lint required both copies. Its long rules repeated what the skills say. Two gaps came up while measuring. `npm run help` left out 12 commands. And nothing noticed a rule being deleted: with WIP=1, the independent review and the ban on marking `passing` by hand removed and a broken link added, `npm run check` passed, because AGENTS.md is documentation to it and only lint runs.
+**Context:** AGENTS.md was 5,796 of the 8,187 estimated tokens a session read to start here. Much of it was a copy. It listed 49 commands that docs/HARNESS.md and `npm run help` also list, and repeated 14 skill descriptions that `npm run skill` prints and Claude Code already lists by itself, because lint required both copies. Its long rules repeated what the skills say. Two gaps came up while measuring. `npm run help` left out 12 commands. And nothing noticed a rule being deleted: with WIP=1, the independent review and the ban on marking `passing` by hand removed and a broken link added, `npm run check` passed, because AGENTS.md is documentation to it and only lint runs.
 **Decision:**
-- AGENTS.md keeps the startup steps, the limits, the eight MUST rules with their enforced-by tags, the autonomy policy, escalation and the end of session. Step-by-step detail stays in the skills, which already had it.
+- AGENTS.md keeps the startup steps, the limits, the eight MUST rules with their enforced-by tags, the autonomy policy, escalation and the end of session. Step-by-step detail stays in the skills, which already had it. A rule no skill has stays in AGENTS.md: never merge by hand past a red check, stop and report the prompt when no new session can be opened, and ask a human after the same failure twice.
 - Commands: AGENTS.md leads to `npm run help`, which now describes every command and its npm arguments, and to the generated docs/HARNESS.md, whose format does not change. Lint requires both routes instead of 35 command names.
 - Skills: AGENTS.md names each shipped skill by the moment it is needed, and tells an agent that does not already list them to run `npm run skill`. This replaces the part of D-077 that repeated each description.
-- Lint fails when AGENTS.md names a command, skill, file or link that does not exist. README.md already had that check, and both now share it. A path under a directory the manifest lists as instance, or under `.harness/logs/`, may not exist yet.
+- Lint fails when AGENTS.md names a command, skill, file or link that does not exist. README.md already had most of that check, and both now share it. AGENTS.md also has its shell fences, runner modes, skill names and bare file names checked. A path under a directory the manifest lists as instance, or under `.harness/logs/`, `.harness/traces/` or `.harness/backups/`, may not exist yet. A command aimed at another package of the repository, by an option or by `cd` into a folder it has, is not looked up in the root package.json; README.md no longer reports those either.
 - Lint fails, in this repository only, when a mandatory safeguard is gone from its section. It lives in lint, not only in a self-test, because lint is all a docs-only change runs.
 - The session brief prints the autonomy policy, so AGENTS.md no longer asks for a separate read of `.harness/autonomy.json`.
-- `startupTokenBudget` follows D-076's rule. Measured on f25f0fd with only AGENTS.md replaced, a start here goes from 8,187 to 4,617 tokens and one in a new project from 6,933 to 3,379; 4,617 plus 20%, rounded up to the next 500, is 6,000. The skills a feature cycle loads did not grow (10,160 tokens before and after).
+- `startupTokenBudget` follows D-076's rule. 4,628 plus 20%, rounded up to the next 500, is 6,000.
 - What the enforced-by tags no longer spell out. The pre-commit hook also checks the commit message against the enabled rules in `.harness/commit-rules.json`. The ban on marking `passing` by hand is backed by the trail when the evidence is bound, but a copied old-format summary or a forged trail still passes. `verify-feature` checks for uncommitted changes before and after the layers, and refuses a HEAD that moved while they ran. `lint:progress-log` compares PROGRESS.md with progress/, and `clean-check` wants "Mistakes caught" filled in. Nothing records which sessions worked on a feature.
 - Where the rules came from, which AGENTS.md carried as comments: harness-engineering-template L03 (a repository needs a verifiable consistent state: check before commit), L08 (state changes go through the gate; a feature that spans sessions loses context), L05 (continuity needs a written handoff), L09 (each layer gates the next) and L12 (structural drift builds up without periodic sweeps). Committing before the gate comes from feat-030 (D-041).
+**Measurement:** estimates at four characters per token, on f25f0fd with only AGENTS.md replaced. `init.sh` ran on each side's own files; its output here includes the brief, longer after because a feature was active. The two mandatory rows add what `context-cost` leaves out and drop what no step asks to read (the latest note).
+
+| Estimated tokens | Before | After |
+|---|---|---|
+| AGENTS.md | 5,796 | 2,253 |
+| `context-cost`, this repository | 8,187 | 4,628 |
+| `context-cost`, a new project | 6,933 | 3,390 |
+| `./init.sh` output, this repository | 625 | 739 |
+| `./init.sh` output, a new project | 709 | 709 |
+| `.harness/autonomy.json` | 189 | 0 |
+| Mandatory, Claude Code: AGENTS.md, CLAUDE.md, its native skill list, STANDARDS.md, `init.sh`, autonomy.json, `git log -5` | 8,060 | 4,423 |
+| Mandatory, Codex: the same without CLAUDE.md and the native list, plus `npm run skill` after | 7,310 | 4,339 |
+| Skills a feature cycle loads: shape, clarify, feature-cycle, testing, update-docs, commit, review, verification, readme-review, release, session-handoff | 10,160 | 10,160 |
+
+Real usage was not measured: comparing it needs paid sessions, which this feature does not run.
+
 **Alternatives considered:**
 - Keep the descriptions in AGENTS.md. That costs about 600 tokens a session, and Claude Code reads them twice. Its benefit is that an agent without native skills sees them without running a command.
 - Move the long rules to docs/USAGE.md. Rejected: a pointer there costs about 18,000 tokens when followed, and an adopter's copy is not refreshed by an upgrade, while the skills are.

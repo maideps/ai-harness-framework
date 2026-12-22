@@ -77,7 +77,7 @@ The brief prints `.harness/autonomy.json`, which says how far you go without ask
 
 - **merge**: `ask` leaves merging to a person after `npm run pr`; `auto` lets it enable GitHub auto-merge. Never merge by hand to get around a red or pending check
 - **continue**: `ask` stops after the pull request and passes on the prompt it prints; `next-feature` starts the next unblocked planned feature on a branch stacked on this one
-- **freshSessionPerFeature**: `true` starts each feature in a new session with that prompt, where your agent can; `false` continues here. A branch with an open pull request is done: start from `npm run next`
+- **freshSessionPerFeature**: `true` starts each feature in a new session with that prompt, where your agent can; where it cannot, stop and report the prompt. `false` continues here. A branch with an open pull request is done: start from `npm run next`
 - **stopFor**: always stop and ask before `spend` (money or tokens, real eval trials included), `redeclare` (changing a behavior or verification), `gate-fails-twice`, `ci-fails-twice` and `destructive` (deleting branches, data or history)
 - New scope always needs a person. Only a person starts `npm run run-plan`
 

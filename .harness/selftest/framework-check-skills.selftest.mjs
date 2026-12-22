@@ -244,9 +244,25 @@ test("lint: AGENTS.md must name each shipped skill in its skills list; project s
     result = run(root, "lint:skills");
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /AGENTS\.md names each shipped skill \(2 skills\)/);
-    // The list feat-070 asked for, one skill per line with its description, still passes.
-    write(root, "AGENTS.md", "# Agents\n\n## Skills\n\n- `alpha` — Use when alpha is needed.\n- `beta` — Use when beta is needed.\n");
-    assert.equal(run(root, "lint:skills").exit, 0);
+    // An adopter's own AGENTS.md may list them any way it likes, feat-070's list included.
+    for (const list of [
+      "- `alpha` — Use when alpha is needed.\n- `beta` — Use when beta is needed.",
+      "* `alpha`\n* `beta`",
+      "1. `alpha`\n2. `beta`",
+      "- Ours\n  - `alpha`\n  - `beta`",
+      "- Before a feature: `alpha`,\n  `beta`",
+      "| Skill | When |\n|---|---|\n| `alpha` | first |\n| `beta` | then |",
+      "Use `alpha` and `beta`.\n\n- Note: `make` mirrors npm\n- Load one with `npm run skill`, not `cat`",
+    ]) {
+      write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${list}\n`);
+      result = run(root, "lint:skills");
+      assert.equal(result.exit, 0, `${list}: ${result.output}`);
+      write(root, "AGENTS.md", `# Agents\n\n## Skills\n\n${list.replaceAll("`beta`", "`gone`")}\n`);
+      result = run(root, "lint:skills");
+      assert.equal(result.exit, 1, list);
+      assert.match(result.output, /must name the beta skill/);
+      if (!list.startsWith("Use")) assert.match(result.output, /names gone, which is not a skill folder/, list);
+    }
   } finally {
     cleanup(root);
   }
