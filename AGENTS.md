@@ -39,7 +39,7 @@ Before writing code:
 - **MUST NOT** skip verification layers (Layer 1 → Layer 2 → Layer 3 in order)
   <!-- enforced-by: verify-feature and npm run check (a failing layer stops the chain) -->
 - **MUST** add session notes under `progress/` and regenerate `PROGRESS.md` at session end
-  <!-- enforced-by: lint:progress-log and clean-check; nothing checks that this session wrote a note -->
+  <!-- enforced-by: lint:progress-log and clean-check; with singleNote, clean-check also needs a note that names the last verified feature; nothing else checks that this session wrote one -->
 - **MUST** update `README.md` after a feature passes, so it describes the app as it is now, not the harness. A feature with no visible change declares `"readme": "<reason>"` instead
   <!-- enforced-by: clean-check; what the README says is not checked -->
 - **MUST** keep features completable in a single session; split the ones that are not
@@ -69,7 +69,7 @@ Load a skill when its moment comes, with `npm run skill -- <name>`: it prints th
 
 ## State Files
 
-Files are the source of truth, not chat history: `feature_list.json` (declarations only), `.harness/state/<id>.json` (state and evidence, written by the gate), `progress/NNN-YYYY-MM-DD.md` (one note per session), `PROGRESS.md` (generated), `DECISIONS.md` (read before and update after an architectural decision), `session-handoff.md`.
+Files are the source of truth, not chat history: `feature_list.json` (declarations only), `.harness/state/<id>.json` (state and evidence, written by the gate), `progress/NNN-YYYY-MM-DD.md` (one note per session), `PROGRESS.md` (generated), `DECISIONS.md` (read before and update after an architectural decision), `session-handoff.md` (generated where the manifest sets `singleNote`).
 
 ## Autonomy
 
@@ -87,10 +87,10 @@ The brief prints `.harness/autonomy.json`, which says how far you go without ask
 - Every mistake caught in a session becomes a rule, a test or a lint check, named under the session note's "Mistakes caught"
 - `.claude/settings.json` denies Claude Code reads of secret files; it is not a security boundary. Never add `allow` rules for sensitive actions to it. Other agents, sandboxing and MCP: `docs/TOOLS.md`
 - Requirement unclear: `docs/PRODUCT.md`, then ask. A test that contradicts the declared behavior is not unclear: the behavior wins. The same failure twice: record it in the session note and ask a human
-- Complete a sprint contract before each feature and score it afterwards, B or above in every dimension: `docs/OBSERVABILITY.md`, which also covers session traces
+- A feature's approved declaration and its recorded clarifications are its sprint contract; add risks or a commit plan with `templates/sprint-contract.md` only when it needs them. Score it afterwards, B or above in every dimension: `docs/OBSERVABILITY.md`, which also covers session traces
 
 ## End of Session
 
-Follow the `session-handoff` skill: start the session note with `node scripts/framework-check.mjs progress-new "<title>"` and fill in every section, update `README.md` and `docs/quality-document.md` for each feature that passed, record risks, run `npm run clean-check` and commit, so the next session can run `./init.sh` immediately.
+Follow the `session-handoff` skill: start the session note with `node scripts/framework-check.mjs progress-new "<title>"` and fill in every field it leaves blank, update `README.md` and `docs/quality-document.md` for each feature that passed, record risks, run `npm run clean-check` and commit, so the next session can run `./init.sh` immediately.
 
-**If running low on context**: stop, write a short note under `progress/`, regenerate `PROGRESS.md` and commit a clean checkpoint.
+**If running low on context**: stop, write a short note under `progress/`, regenerate `PROGRESS.md` with `node scripts/framework-check.mjs progress-update` and commit a clean checkpoint.

@@ -107,6 +107,7 @@ test("harness-upgrade: never marks an adopter as the framework repository", () =
     upgrade(root);
     const theirs = JSON.parse(readFileSync(path.join(root, ".harness/manifest.json"), "utf8"));
     assert.ok(!("frameworkRepository" in theirs), JSON.stringify(theirs.frameworkRepository));
+    assert.ok(!("singleNote" in theirs), JSON.stringify(theirs.singleNote)); // feat-081
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

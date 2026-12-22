@@ -1369,3 +1369,26 @@ Real usage was not measured: comparing it needs paid sessions, which this featur
 **Consequences:**
 - Positive: a session starts on about 3,500 fewer estimated tokens here and in a new project, and losing a rule or a route now fails lint.
 - Negative: Codex and Gemini CLI see when to use each skill only if they run `npm run skill`. The safeguard check proves a rule is present, not that its wording is right, so rewording one means updating its pattern. An upgraded project that lacks new harness scripts fails lint until it adds them; the message says how. An adopter's own AGENTS.md can now fail for a broken reference.
+
+### D-084: One hand-written note closes a session; the handoff is generated
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Context:** Closing a session meant writing the same facts by hand in a note and in `session-handoff.md`: a median of 938 words over the last ten closeouts, 44% of them copies of commits, evidence, reviews and state that the repository already holds. The copies also went stale. In 63 of 117 sessions the handoff was older than the note. The brief compared dates only, so it did not notice four cases where two sessions closed on the same day, and it read only a field's first line, so the risks of sessions 123 to 127, written as nested bullets, never reached the next session.
+**Decision:**
+- A manifest key, `"singleNote": true`, turns on closing with one note. A human approved it for this repository. `create-harness` leaves it out of new projects and `harness-upgrade` does not add it: their templates still describe a handoff filled in by hand, and changing those needs its own approval.
+- `progress-new` writes a block of facts into the note, between marks, from git, `.harness/state/`, the reviews and the local logs. They start at the commit that added the previous note, and what git cannot say is `unknown`. A person or agent answers four fields. `progress-update` refreshes the facts while the note is not in `HEAD`; a committed note is history.
+- `session-handoff.md` is rendered from the state shards and the note with the highest number, and lint compares its whole text, as it does PROGRESS.md. Everything git says is already in the note by then, so the comparison needs no history and holds in a shallow clone, in CI and after a merge.
+- A hand-written handoff is replaced only when git holds that exact text. The commands check that before they write anything.
+- `clean-check` fails on a blank field and when no note names the last feature that passed the gate. A blank field passes lint, as D-053 decided for the skeleton.
+- A failed `verify-feature` leaves its result in the feature's gitignored log folder and changes no state, so an interrupted session can say what failed.
+- With or without the key, the brief reads nested bullets, and it orders a hand-written handoff and the note by commit instead of by date.
+- A feature's approved declaration and recorded clarifications are its sprint contract. The template stays, for risks or a commit plan.
+**Alternatives considered:**
+- Drop `session-handoff.md`: rejected, because removing a file the contract names is a human's decision, and agents and tools already look for it.
+- Generate the handoff from git at lint time: rejected, because the result would depend on the clone, the branch and the moment.
+- Turn the mode on for everyone: rejected until it has closed several sessions here.
+**Consequences:**
+- Positive: each fact has one source, and an edited or outdated handoff fails lint instead of misleading the next session.
+- Negative: `progress-update` must run after the last edit to the note, and two lanes that close at once conflict in one more generated file, solved by the same command. The facts of a failed gate exist only in the clone where it ran, until they are in a note.
+- To go back: remove the key and restore the file with `git restore --source=<commit> -- session-handoff.md`.

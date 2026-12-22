@@ -310,16 +310,20 @@ function newProgressNote(title) {
   if (existsSync(file)) {
     fail(`${file} already exists; edit it instead`);
   }
+  const singleNote = singleNoteMode();
+  if (singleNote) ensureHandoffReplaceable();
   // Skills used comes from the skill loads recorded since the previous note (feat-060).
   const skillsUsed = sessionSkillsForNewNote(`progress/${number}-${date}.md`);
   const lines = [
     `### Session ${number} — ${date} — ${title.trim()}`,
     "",
-    ...SESSION_NOTE_SECTIONS.map((section) => `- ${section}: ${section === "Skills used" ? skillsUsed : ""}`),
+    ...(singleNote
+      ? [FACTS_START, ...sessionFacts(sessions.at(-1), skillsUsed), FACTS_END, "", ...SINGLE_NOTE_FIELDS.map((field) => `- ${field}: `)]
+      : SESSION_NOTE_SECTIONS.map((section) => `- ${section}: ${section === "Skills used" ? skillsUsed : ""}`)),
     "",
   ];
   writeFileSync(file, lines.join(EOL), "utf8");
-  pass(`Created ${file.split(path.sep).join("/")} — fill in each section before the session ends`);
+  pass(`Created ${file.split(path.sep).join("/")} — fill in ${singleNote ? `its ${SINGLE_NOTE_FIELDS.length} fields, then run ${PROGRESS_UPDATE}` : "each section before the session ends"}`);
   if (["PROGRESS.md", "progress.md", "claude-progress.md"].some(existsSync)) {
     updateProgress();
   }
@@ -330,9 +334,28 @@ function newProgressNote(title) {
 // next, stale evidence, and the latest session note's risks and next step (feat-037, D-048).
 // ./init.sh prints it. Read-only; never fails on a missing piece.
 function noteField(text, label) {
-  const line = text.split(/\r?\n/).find((entry) => entry.startsWith(`- ${label}:`));
-  const value = line ? line.slice(label.length + 3).trim() : "";
+  const field = noteText(text, label);
+  if (!field) return "";
+  // Nested bullets read as one line; the brief dropped them, and with them the risks of five
+  // sessions in a row (feat-081).
+  const value = field.nested.reduce((joined, line) => {
+    const item = line.trim().match(/^[-*+]\s+(.*)$/);
+    return `${joined}${!joined ? "" : item && !joined.endsWith(":") ? "; " : " "}${item ? item[1] : line.trim()}`;
+  }, field.inline);
   return value.length > 400 ? `${value.slice(0, 397)}...` : value;
+}
+
+// A field of a session note: the text after its label, and the indented lines under it without
+// their common indent. null when the note does not have the field.
+function noteText(text, label) {
+  const lines = normalizeEol(text).split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`- ${label}:`));
+  if (start === -1) return null;
+  const below = lines.slice(start + 1);
+  const end = below.findIndex((line) => /^\S/.test(line));
+  const nested = (end === -1 ? below : below.slice(0, end)).filter((line) => line.trim()).map((line) => line.trimEnd());
+  const indent = Math.min(...nested.map((line) => line.search(/\S/)));
+  return { inline: lines[start].slice(label.length + 3).trim(), nested: nested.map((line) => line.slice(indent)) };
 }
 
 // lookupPullRequest: false leaves out the open-pull-request line, which asks gh over the network;
@@ -385,14 +408,13 @@ function sessionBrief({ lookupPullRequest = true } = {}) {
     if (unreviewed.length) lines.push(`review: skipped (passed with verify-feature --skip-review, no fresh-context review): ${unreviewed.map((feature) => feature.id).join(", ")}`);
   }
 
-  let latestDate = "";
+  let latest;
   if (existsSync("progress") && statSync("progress").isDirectory()) {
     // progressSessions() exits on a malformed archive (lint's job to report); ./init.sh calls the
     // brief with `|| true`, so that never stops a session from starting.
     const sessions = progressSessions();
-    const latest = sessions.at(-1);
+    latest = sessions.at(-1);
     if (latest) {
-      latestDate = latest.date;
       const text = readText(path.join("progress", latest.filename));
       lines.push(`Last session: ${latest.heading.replace(/^###\s*/, "")}`);
       const risk = noteField(text, "Known risk or unresolved issue");
@@ -401,11 +423,12 @@ function sessionBrief({ lookupPullRequest = true } = {}) {
       if (next) lines.push(`  next step: ${next}`);
     }
   }
-  if (existsSync("session-handoff.md") && isGitRepo()) {
-    const changed = gitCapture(["log", "-1", "--format=%cs", "--", "session-handoff.md"]);
+  if (singleNoteMode()) {
+    if (!handoffIsCurrent(latest ? progressSessions() : [])) lines.push(`${HANDOFF_FILE} is out of date; ignore it until you run ${PROGRESS_UPDATE}`);
+  } else if (existsSync(HANDOFF_FILE) && isGitRepo()) {
+    const changed = gitCapture(["log", "-1", "--format=%cs", "--", HANDOFF_FILE]);
     if (changed) {
-      const stale = latestDate && changed < latestDate;
-      lines.push(`session-handoff.md last changed ${changed}${stale ? " — older than the latest session note; it may be out of date" : ""}`);
+      lines.push(`${HANDOFF_FILE} last changed ${changed}${latest && handoffOlderThan(latest) ? ` — older than the latest session note; ignore it and follow ${notePath(latest)}` : ""}`);
     }
   }
   lines.push("Details: feature_list.json for the features above; progress/ for earlier sessions.");
@@ -419,10 +442,18 @@ function updateProgress() {
   }
   const current = readText(progressFile);
   const updated = replaceGeneratedProgress(current, progressFile);
+  const singleNote = singleNoteMode();
+  // Everything that can refuse comes before the first write.
+  const replaced = singleNote ? ensureHandoffReplaceable() : null;
+  const sessions = singleNote ? progressSessions() : [];
+  if (singleNote) refreshOpenNote(sessions);
   if (updated !== current) {
     writeFileSync(progressFile, updated, "utf8");
   }
   pass(`Generated current state and session index in ${progressFile}`);
+  if (!singleNote) return;
+  if (!handoffIsCurrent(sessions)) writeFileSync(HANDOFF_FILE, generatedHandoff(sessions), "utf8");
+  pass(`Generated ${HANDOFF_FILE} from the feature state and the latest session note${replaced ? `; the hand-written text stays in git: git show ${replaced}:./${HANDOFF_FILE}` : ""}`);
 }
 
 // Lifecycle commands (add-feature, activate, a recorded pass) change feature state, which the
@@ -500,9 +531,303 @@ function migrateProgressLog() {
   pass(`Migrated ${sessions.length} session(s) from ${progressFile} to progress/`);
 }
 
+// ---- One hand-written note per session (feat-081, D-084) --------------------------------
+// With "singleNote": true in the manifest, progress-new fills a facts block in the note from
+// git, .harness/state/ and the local logs, and asks for four fields; progress-update generates
+// session-handoff.md from the state and that note. Lint compares the handoff with tracked files
+// only, as it does PROGRESS.md, so it needs no git history: what git says is written into the
+// note once, and stays as it was when the session closed.
+
+const HANDOFF_FILE = "session-handoff.md";
+const HANDOFF_MARK = "<!-- GENERATED by progress-update from .harness/state/ and the latest session note: do not edit -->";
+const FACTS_START = "<!-- BEGIN GENERATED SESSION FACTS -->";
+const FACTS_END = "<!-- END GENERATED SESSION FACTS -->";
+const DECISIONS_FIELD = "Decisions not in DECISIONS.md";
+const RISK_FIELD = "Known risk or unresolved issue";
+const NEXT_FIELD = "Next best step";
+const SINGLE_NOTE_FIELDS = ["Mistakes caught", DECISIONS_FIELD, RISK_FIELD, NEXT_FIELD];
+const PROGRESS_UPDATE = "node scripts/framework-check.mjs progress-update";
+
+function singleNoteMode() {
+  if (!existsSync(".harness/manifest.json")) return false;
+  const { singleNote = false } = readJson(".harness/manifest.json");
+  if (typeof singleNote !== "boolean") fail("manifest singleNote must be true or false");
+  return singleNote;
+}
+
+function notePath(session) {
+  return `progress/${session.filename}`;
+}
+
+// The commit that added a note, or null: not committed yet, or no git repository.
+function noteCommit(session) {
+  return gitCapture(["log", "-1", "--diff-filter=A", "--format=%H", "--", notePath(session)]) || null;
+}
+
+// The facts block of a note: the text before it, its lines and the text after it. null without one.
+function splitFacts(text, file) {
+  const starts = text.split(FACTS_START).length - 1;
+  const ends = text.split(FACTS_END).length - 1;
+  if (starts === 0 && ends === 0) return null;
+  if (starts !== 1 || ends !== 1 || text.indexOf(FACTS_END) < text.indexOf(FACTS_START)) {
+    fail(`${file} must have one pair of marks around its generated session facts: ${FACTS_START} and ${FACTS_END}`);
+  }
+  const [before, rest] = text.split(FACTS_START);
+  const [facts, after] = rest.split(FACTS_END);
+  return { before, facts: normalizeEol(facts).trim().split("\n"), after };
+}
+
+function listed(items, separator = ", ", limit = 12) {
+  const more = items.length - limit;
+  return `${items.slice(0, limit).join(separator)}${more > 0 ? `${separator}and ${more} more` : ""}`;
+}
+
+function decisionTitles(text) {
+  return normalizeEol(text ?? "").split("\n").filter((line) => /^### D-\d+:/.test(line)).map((line) => line.slice(4).trim());
+}
+
+// What a failed or refused verify-feature leaves in its local log folder, so the note can say so.
+function failedAttemptPath(featureId) {
+  return `.harness/logs/${featureId}/last-failure.json`;
+}
+
+function recordFailedAttempt(featureId, refusal, layers) {
+  const reason = refusal ?? (layers.some((layer) => layer.result === "FAIL") ? undefined : "a check outside the layers failed");
+  const commit = gitCapture(["rev-parse", "--short", "HEAD"]);
+  try {
+    verificationLogDir(featureId);
+    writeFileSync(failedAttemptPath(featureId), `${JSON.stringify({ feature: featureId, timestamp: new Date().toISOString(), commit, reason, layers }, null, 2)}${EOL}`, "utf8");
+  } catch (error) {
+    console.error(`WARN: could not record the failed attempt in ${failedAttemptPath(featureId)}: ${error.message}`);
+  }
+}
+
+function describeAttempt({ id, result, commit, timestamp, bound, reason, layers = [], review }, findings = "") {
+  const details = layers.map((layer) => `${layer.label} ${layer.result}${layer.result === "PASS" && layer.skipReported ? " (SKIP reported)" : ""}`);
+  if (reason) details.push(`refused: ${reason}`);
+  if (review === "skipped") details.push("review skipped by a person");
+  else if (review?.reviewer) details.push(`review by ${review.reviewer}${findings}`);
+  if (result === "PASS" && bound !== true) details.push("not bound to a commit");
+  return `${id} ${result}${commit ? ` at ${commit}` : ""} (${timestamp})${details.length ? ` — ${details.join("; ")}` : ""}`;
+}
+
+// The newest result of the gate for these features: recorded evidence, or a failure in the log.
+function lastGateAttempt(features) {
+  const attempts = features.flatMap((feature) => {
+    const evidence = getFeatureState(feature) === "passing" ? parseEvidence(feature) : null;
+    let failure = null;
+    try {
+      failure = readJson(failedAttemptPath(feature.id));
+    } catch {
+      // never failed here, or in another clone
+    }
+    return [evidence && { ...evidence, id: feature.id, result: "PASS" }, failure && { ...failure, id: feature.id, result: "FAIL" }];
+  });
+  const [last] = attempts.filter((attempt) => attempt?.timestamp).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  if (!last) return "none recorded";
+  const file = reviewPath(last.id);
+  const findings = last.review?.reviewer && existsSync(file) ? parseReview(readText(file)).findings : [];
+  const count = (status) => findings.filter((finding) => finding.status === status).length;
+  return describeAttempt(last, findings.length > 0 ? `: ${count("fixed")} fixed, ${count("accepted")} accepted` : "");
+}
+
+// Where a session's facts start: the commit that added the previous note. The first note covers
+// the whole history. A commit git cannot name is reported as unknown, never guessed; in a shallow
+// clone the oldest commit seems to add every file.
+function factsBoundary(previous) {
+  if (gitCapture(["rev-parse", "--verify", "--quiet", "HEAD"]) === null) return { unknown: "no git history here" };
+  if (!previous) return { commit: null };
+  const commit = noteCommit(previous);
+  const cut = commit && gitCapture(["rev-parse", "--is-shallow-repository"]) === "true" && gitCapture(["rev-parse", "--verify", "--quiet", `${commit}^`]) === null;
+  return commit && !cut ? { commit } : { unknown: `git has no commit for ${notePath(previous)}` };
+}
+
+function sessionFacts(previous, skillsUsed) {
+  const { commit, unknown } = factsBoundary(previous);
+  const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
+  const gitLines = (...args) => (gitCapture(["-c", "core.quotePath=false", ...args]) ?? "").split(/\r?\n/).filter(Boolean);
+  const stateFiles = commit
+    ? [...gitLines("diff", "--name-only", "--relative", commit, "--", featureStateDir), ...gitLines("ls-files", "--others", "--exclude-standard", "--", featureStateDir)]
+    : [];
+  const touched = new Set(stateFiles.map((file) => path.posix.basename(file, ".json")));
+  const worked = features.filter((feature) => {
+    const state = getFeatureState(feature) ?? "planned";
+    return state === "active" || touched.has(feature.id) || (commit === null && state !== "planned");
+  });
+  const facts = [
+    `- Features: ${listed(worked.map((feature) => `${feature.id} — ${feature.name} (${getFeatureState(feature)})`), "; ") || "none"}`,
+    `- Last gate attempt: ${lastGateAttempt(worked)}`,
+  ];
+  if (unknown) {
+    facts.push(`- Commits: unknown (${unknown})`, `- Files changed: unknown (${unknown})`);
+  } else {
+    const commits = gitLines("log", "--no-merges", "--format=%h %s", ...(commit ? [`${commit}..HEAD`] : ["HEAD"]), "--", ".");
+    const files = (commit ? gitLines("diff", "--name-only", "--no-renames", "--relative", commit, "HEAD") : gitLines("ls-tree", "-r", "--name-only", "HEAD"))
+      .filter((file) => !isBookkeepingPath(file))
+      .sort();
+    facts.push(`- Commits (${commits.length}): ${listed(commits, "; ") || "none"}`, `- Files changed (${files.length}): ${listed(files, ", ", 20) || "none"}`);
+  }
+  const uncommitted = uncommittedCodePaths() ?? [];
+  if (uncommitted.length > 0) facts.push(`- Not committed when written (${uncommitted.length}): ${listed(uncommitted)}`);
+  if (unknown) {
+    facts.push(`- Decisions recorded: unknown (${unknown})`);
+  } else {
+    const before = new Set(commit ? decisionTitles(gitCapture(["show", `${commit}:./DECISIONS.md`])) : []);
+    const recorded = decisionTitles(existsSync("DECISIONS.md") ? readText("DECISIONS.md") : "").filter((title) => !before.has(title));
+    facts.push(`- Decisions recorded (${recorded.length}): ${listed(recorded, "; ") || "none"}`);
+  }
+  return [...facts, `- Skills used: ${skillsUsed}`];
+}
+
+// The latest note's facts, brought up to date while the note is not committed; a committed note
+// is history. Skills named by hand stay: the log only knows the ones loaded by command.
+function refreshOpenNote(sessions) {
+  const latest = sessions.at(-1);
+  if (!latest) return;
+  const file = notePath(latest);
+  const text = readText(file);
+  const parts = splitFacts(text, file);
+  if (!parts || gitCapture(["cat-file", "-e", `HEAD:./${file}`]) !== null) return;
+  const skills = [...new Set([...(skillsUsedIn(parts.facts.join("\n")) ?? []), ...skillsLoadedForNote(file)])];
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const facts = sessionFacts(sessions.at(-2), skills.join(", ") || "none").join(eol);
+  const updated = `${parts.before}${FACTS_START}${eol}${facts}${eol}${FACTS_END}${parts.after}`;
+  if (updated !== text) writeFileSync(file, updated, "utf8");
+}
+
+// session-handoff.md is replaced only when it is generated already or git holds its text. Returns
+// the commit that holds a hand-written one.
+function ensureHandoffReplaceable() {
+  const text = existsSync(HANDOFF_FILE) ? readText(HANDOFF_FILE) : HANDOFF_MARK;
+  if (text.includes(HANDOFF_MARK)) return null;
+  // The text itself, not git status: a file marked skip-worktree looks unchanged. gitCapture
+  // drops the last line break.
+  const held = gitCapture(["show", `HEAD:./${HANDOFF_FILE}`]);
+  if (held === null || normalizeEol(held) !== normalizeEol(text).replace(/\n$/, "")) {
+    fail(`${HANDOFF_FILE} was written by hand and git does not hold this text, so it was not replaced and nothing was written. Move what the next session needs into the session note, then commit the file or restore it (git restore ${HANDOFF_FILE}), and run ${PROGRESS_UPDATE}`);
+  }
+  return gitCapture(["log", "-1", "--format=%h", "--", HANDOFF_FILE]);
+}
+
+function noteSection(text, label) {
+  const field = text === null ? null : noteText(text, label);
+  if (!field || (!field.inline && field.nested.length === 0)) return ["- Nothing recorded in the note."];
+  return field.inline ? [`- ${field.inline}`, ...field.nested.map((line) => `  ${line}`)] : field.nested;
+}
+
+function generatedHandoff(sessions) {
+  const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
+  const inState = (state) => features.filter((feature) => getFeatureState(feature) === state);
+  const names = (items) => items.map((feature) => `${feature.id} — ${feature.name}`).join(", ");
+  const active = inState("active");
+  const stale = features.filter(hasStaleEvidence);
+  const latest = sessions.at(-1);
+  const text = latest ? readText(notePath(latest)) : null;
+  const verified = latestFeatureEvidence(inState("passing"));
+  const evidence = verified ? parseEvidence(verified.feature) : null;
+  return [
+    "# Session Handoff",
+    "",
+    HANDOFF_MARK,
+    "",
+    latest ? `Source: [${latest.heading.slice(4)}](${notePath(latest)}). Write in the note, not here, then run \`${PROGRESS_UPDATE}\`.` : "No session note yet.",
+    "",
+    "## Current Objective",
+    "",
+    ...(active.length === 0 ? ["- Active: none"] : active.flatMap((feature) => [`- Active: ${names([feature])}`, `  - Behavior: ${feature.behavior ?? ""}`, `  - Verification: ${feature.verification ?? ""}`])),
+    ...(inState("blocked").length > 0 ? [`- Blocked: ${names(inState("blocked"))}`] : []),
+    ...(stale.length > 0 ? [`- Stale evidence, verify again: ${names(stale)}`] : []),
+    "",
+    "## Last Verified Result",
+    "",
+    !verified ? "- None yet." : `- ${evidence?.timestamp ? describeAttempt({ ...evidence, id: verified.feature.id, result: "PASS" }) : `${verified.feature.id} — ${verified.evidence}`}`,
+    "",
+    "## This Session",
+    "",
+    ...((text === null ? null : splitFacts(text, notePath(latest)))?.facts ?? ["- See the note: it has no generated facts."]),
+    "",
+    "## Decisions",
+    "",
+    ...noteSection(text, DECISIONS_FIELD),
+    "",
+    "## Blockers / Risks",
+    "",
+    ...noteSection(text, RISK_FIELD),
+    "",
+    "## Recommended Next Step",
+    "",
+    ...noteSection(text, NEXT_FIELD),
+    "",
+  ].join("\n");
+}
+
+function handoffIsCurrent(sessions) {
+  return existsSync(HANDOFF_FILE) && normalizeEol(readText(HANDOFF_FILE)) === normalizeEol(generatedHandoff(sessions));
+}
+
+function ensureHandoffCurrent(sessions) {
+  const note = sessions.length > 0 ? notePath(sessions.at(-1)) : "a session note";
+  if (existsSync(HANDOFF_FILE) && !readText(HANDOFF_FILE).includes(HANDOFF_MARK)) {
+    fail(`${HANDOFF_FILE} was written by hand, but the manifest's singleNote generates it. Move what the next session needs into ${note}, run git restore ${HANDOFF_FILE}, then ${PROGRESS_UPDATE}`);
+  }
+  if (!handoffIsCurrent(sessions)) {
+    fail(`${HANDOFF_FILE} does not match the feature state and ${note}: it was edited by hand or is out of date. Write in the note, then run ${PROGRESS_UPDATE}`);
+  }
+  pass(`${HANDOFF_FILE} is generated from ${note}`);
+}
+
+// A hand-written handoff must never win over a newer note. By commit order, because several
+// sessions can close on one day; by date only when neither commit comes after the other.
+function handoffOlderThan(session) {
+  const handoff = gitCapture(["log", "-1", "--format=%H", "--", HANDOFF_FILE]);
+  if (!handoff || gitCapture(["status", "--porcelain", "--", HANDOFF_FILE])) return false;
+  const note = noteCommit(session);
+  if (!note) return true;
+  if (note === handoff) return false;
+  const comesBefore = (a, b) => spawnSync("git", ["merge-base", "--is-ancestor", a, b]).status === 0;
+  if (comesBefore(handoff, note)) return true;
+  if (comesBefore(note, handoff)) return false;
+  const time = (commit) => Number(gitCapture(["log", "-1", "--format=%ct", commit]));
+  return time(handoff) < time(note);
+}
+
+// clean-check, with singleNote: the latest note answers its fields, and some note names the last
+// feature that passed the gate. A session that wrote no note used to go unnoticed.
+function checkSingleNote(sessions, check) {
+  console.log("");
+  console.log("--- Session Note ---");
+  const latest = sessions.at(-1);
+  if (latest) {
+    const file = notePath(latest);
+    const text = readText(file);
+    // A note in an earlier format is judged on the fields it has.
+    const expected = splitFacts(text, file) ? SINGLE_NOTE_FIELDS : SINGLE_NOTE_FIELDS.filter((label) => noteText(text, label));
+    const blank = expected.filter((label) => {
+      const value = noteField(text, label);
+      return !value || (label === NEXT_FIELD && /^none\.?$/i.test(value));
+    });
+    check(
+      blank.length === 0,
+      `${file} fills in what only this session knows`,
+      `${file} leaves blank: ${blank.join(", ")}. Write each one, or none where there is nothing to say (the next step always needs an answer), then run ${PROGRESS_UPDATE}.`,
+    );
+  }
+  const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
+  const verified = latestFeatureEvidence(features.filter((feature) => getFeatureState(feature) === "passing" && parseEvidence(feature)));
+  if (!verified) return;
+  const { id } = verified.feature;
+  const named = [...sessions].reverse().some((session) => readText(notePath(session)).split(/[^\w.-]+/).some((word) => word.replace(/\.+$/, "") === id));
+  check(
+    named,
+    `A session note names ${id}, the last feature that passed the gate`,
+    `${id} passed the gate (${parseEvidence(verified.feature).commit}) but no note under progress/ names it. Start this session's note: node scripts/framework-check.mjs progress-new "<title>".`,
+  );
+}
+
 // Validate one dated file per session and make the dashboard an exact rendering
 // of feature shards plus the session files, so neither source can silently drift.
 function ensureProgressLog() {
+  const singleNote = singleNoteMode();
   const progressFile = ["PROGRESS.md", "progress.md", "claude-progress.md"].find(existsSync);
   if (!progressFile) {
     return;
@@ -516,6 +841,7 @@ function ensureProgressLog() {
   pass(`Progress dashboard is current (${sessions.length} session${sessions.length === 1 ? "" : "s"})`);
   ensureMistakesCaught(sessions);
   ensureSkillsUsed(sessions);
+  if (singleNote) ensureHandoffCurrent(sessions);
 }
 
 // Every skill a session note says it used must be a skill folder under skills/ (feat-059,
@@ -820,16 +1146,19 @@ function sessionSkillsForNewNote(notePath) {
   return loaded.length > 0 ? loaded.join(", ") : "none";
 }
 
+// Skills the log recorded in the session of an existing note.
+function skillsLoadedForNote(notePath) {
+  const log = readSkillLog();
+  const own = log.findIndex((entry) => entry.note === notePath);
+  return skillsLoadedAfter(log, own === -1 ? lastBoundaryIndex(log) : lastBoundaryIndex(log, own));
+}
+
 // clean-check: skills the log recorded in the latest note's session that its Skills used omits.
 function warnUnlistedSkills(latest) {
   if (!latest) return;
   const used = skillsUsedIn(readText(path.join("progress", latest.filename)));
   if (used === null) return;
-  const log = readSkillLog();
-  if (log.length === 0) return;
-  const own = log.findIndex((entry) => entry.note === `progress/${latest.filename}`);
-  const start = own === -1 ? lastBoundaryIndex(log) : lastBoundaryIndex(log, own);
-  const missing = skillsLoadedAfter(log, start).filter((name) => !used.includes(name));
+  const missing = skillsLoadedForNote(`progress/${latest.filename}`).filter((name) => !used.includes(name));
   if (missing.length > 0) {
     console.log(`  [WARN] progress/${latest.filename} Skills used leaves out skills loaded this session: ${missing.join(", ")}`);
   }
@@ -2003,6 +2332,7 @@ function ensureManifest() {
   if ("frameworkRepository" in manifest && typeof manifest.frameworkRepository !== "boolean") {
     fail("manifest frameworkRepository must be true or false");
   }
+  singleNoteMode(); // fails on anything but a boolean (feat-081)
   // A lane's 10-port block must fit below 65536 (feat-057).
   if ("lanePortBase" in manifest && !(Number.isInteger(manifest.lanePortBase) && manifest.lanePortBase >= 1024 && manifest.lanePortBase <= 65526)) {
     fail("manifest lanePortBase must be an integer from 1024 to 65526");
@@ -3650,13 +3980,25 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   console.log(`Feature: ${feature.name}`);
   console.log("");
 
+  const layerResults = [];
+  // A failure changes no state; whatever ended the attempt, it stays in the local log for the
+  // session note (feat-081).
+  let refusal;
+  process.once("exit", (code) => {
+    if (code !== 0) recordFailedAttempt(featureId, refusal, layerResults);
+  });
+  const giveUp = (reason) => {
+    refusal = reason;
+    console.log("");
+    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
+    process.exit(1);
+  };
+
   // With no layers the loop below never runs and nothing is verified, yet "passing" was recorded (#109).
   if (!Array.isArray(feature.layers) || feature.layers.length === 0) {
     console.log(`[FAIL] Feature ${featureId} declares no verification layers — nothing to verify`);
     console.log("Declare at least one layer for it in feature_list.json (npm run typecheck checks the shape).");
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp("it declares no verification layers");
   }
 
   const unmet = (feature.dependencies ?? []).filter((dependencyId) => {
@@ -3666,9 +4008,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   if (unmet.length > 0) {
     console.log(`[FAIL] Feature ${featureId} has unmet dependencies: ${unmet.join(", ")}`);
     console.log("Complete and verify the dependency features first.");
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp(`unmet dependencies: ${unmet.join(", ")}`);
   }
   const stale = (feature.dependencies ?? []).filter((dependencyId) =>
     hasStaleEvidence(features.find((item) => item.id === dependencyId)),
@@ -3676,9 +4016,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   if (stale.length > 0) {
     console.log(`[FAIL] Feature ${featureId} depends on features whose verification layers changed after they passed: ${stale.join(", ")}`);
     console.log(`Re-verify them first: ${stale.map((id) => `verify-feature ${id}`).join(", ")}`);
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp(`dependencies with stale evidence: ${stale.join(", ")}`);
   }
 
   // A context that did not write the change reviewed it (feat-066, D-075).
@@ -3691,9 +4029,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     console.log(`Get a review from a context that did not write the change: run npm run review -- ${featureId} and give`);
     console.log(`its output to a fresh session, a subagent or a person, who writes ${reviewPath(featureId)}.`);
     console.log(`A person may pass the gate without one: verify-feature ${featureId} --skip-review (recorded as review: skipped).`);
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp(reviewProblem[0]);
   }
 
   // Evidence names a commit, so the commit must hold the code that passed (feat-030, D-041).
@@ -3709,16 +4045,13 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     console.log("progress notes it writes are bookkeeping: they may stay uncommitted and go in the next commit.");
     console.log("To record evidence for uncommitted code anyway (marked bound: false), add --allow-dirty.");
     printCaptureFolderHint(feature, uncommittedBefore);
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp(`${uncommittedBefore.length} uncommitted change(s)`);
   }
 
   // The commit the layers test. Read after them, a commit made meanwhile (by a layer, or from
   // another terminal) would be named in the evidence though no layer tested it (#106).
   const headBefore = uncommittedBefore === null ? null : gitCapture(["rev-parse", "HEAD"]);
   const skippedLayers = [];
-  const layerResults = [];
   const logDir = verificationLogDir(featureId);
   for (const [index, layer] of feature.layers.entries()) {
     console.log(`--- ${layer.label} ---`);
@@ -3783,9 +4116,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
         console.log(`  [FAIL] ${layer.label} (${formatDuration(durationMs)}) — it declares captures (${layer.captures.join(", ")}) but this run wrote none`);
         console.log(`  Full output: ${logFile}`);
         console.log("  Make the layer's command write its screenshots there (for example Playwright's screenshot: \"on\"), or fix the captures globs.");
-        console.log("");
-        console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-        process.exit(1);
+        giveUp();
       }
       if (reportedSkip) skippedLayers.push(layer.label);
       const result = vacuousSkip ? "SKIP" : "PASS";
@@ -3815,15 +4146,14 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
         else if (layer.cmd === "npm run e2e") console.log('  Connect the "e2e" script in package.json to the project’s end-to-end tests.');
         else console.log(`  To mark this layer optional instead of required, set "required": false on it in feature_list.json.`);
       } else {
+        layerResults.push({ label: layer.label, cmd: layer.cmd, result: "FAIL", skipReported: reportedSkip, durationMs, log: logFile });
         console.log(`  [FAIL] ${layer.label} (${formatDuration(durationMs)}) — full output: ${logFile}`);
       }
       console.log("");
       if (layer.repair) {
         console.log(`Repair hint: ${layer.repair}`);
       }
-      console.log("");
-      console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-      process.exit(1);
+      giveUp();
     }
   }
 
@@ -3831,9 +4161,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   if (headBefore !== headAfter) {
     console.log(`[FAIL] HEAD moved from ${headBefore?.slice(0, 7) ?? "nothing"} to ${headAfter?.slice(0, 7) ?? "nothing"} while the layers ran — the evidence would name a commit no layer tested`);
     console.log("Stop committing while the gate runs (or keep layers from committing), then re-run verify-feature.");
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp("HEAD moved while the layers ran");
   }
 
   // A layer that writes files (a formatter, a generated file, a coverage report that is not
@@ -3846,9 +4174,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     console.log("The recorded commit would not match the verified tree. Commit the files, add generated");
     console.log("output to .gitignore, or stop the layer from writing them; then re-run verify-feature.");
     printCaptureFolderHint(feature, uncommittedAfter);
-    console.log("");
-    console.log(`=== Feature ${featureId}: VERIFICATION FAILED ===`);
-    process.exit(1);
+    giveUp(`the layers left ${uncommittedAfter.length} uncommitted change(s)`);
   }
 
   const optionalSkip = layerResults.some((layer) => layer.result === "SKIP");
@@ -4772,6 +5098,7 @@ function cleanStateCheck() {
       `progress/${latest.filename} leaves "- Mistakes caught:" blank. Write "none", or one entry per mistake ending in → ${MISTAKE_FORMS}.`,
     );
   }
+  if (singleNoteMode()) checkSingleNote(existsSync("progress") ? progressSessions() : [], check);
   // A warning only: the log is local, and a note may be right to leave out a skill opened by
   // mistake (feat-060).
   if (latest && skillsUsedIn(readText(path.join("progress", latest.filename))) !== null && readSkillLog().length > 0) {
@@ -4956,8 +5283,8 @@ function printHelp() {
   console.log("");
   console.log("Without a make target or npm script, as node scripts/framework-check.mjs <command>:");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
-  console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections)");
-  console.log("  progress-update  Regenerate the progress state and session index");
+  console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections; its facts too with singleNote)");
+  console.log("  progress-update  Regenerate the progress state and session index (and session-handoff.md with singleNote in the manifest)");
   console.log("  progress-migrate  Move a single-file PROGRESS.md into progress/ and generate the dashboard");
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it); --full runs every harness self-test");
 }

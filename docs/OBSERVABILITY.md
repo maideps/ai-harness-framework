@@ -2,13 +2,9 @@
 
 ## Sprint Contract
 
-Before starting each feature, fill out a sprint contract (`templates/sprint-contract.md`) that declares:
-- What you intend to build
-- How you'll verify it's correct
-- What success looks like
-- How long you expect it to take
+A sprint contract sets clear expectations before the work and a baseline to score it against. A feature already has one: its approved declaration says what you intend to build (`behavior`) and how you will verify it (`verification` and `layers`), and its recorded clarifications settle what the declaration leaves open. Do not write them again.
 
-The contract is the agent's commitment — it creates clear expectations and a baseline for evaluation.
+Fill out `templates/sprint-contract.md` only for what the declaration has no place for: risks, a plan of commits, or how long you expect it to take.
 
 ## Session Traces
 
