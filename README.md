@@ -232,7 +232,7 @@ Every feature passes through these layers, grouped into three gates (static chec
 
 Run all layers with `make check` (lint → check-arch → typecheck → test → build → e2e → optional verify-all → optional quality); `npm run check` is the make-free equivalent. When a branch changes only documentation, `check` runs lint alone and reports the other layers as SKIP, not verified; `npm run check-full` (or `npm run check -- --full`) always runs every layer, though in this repository only `--full` and CI force the adoption matrix when the branch touches no adoption file. The verify-all layer SKIPs when multi-repo markers are absent, and the quality layer while `.harness/quality.json` is disabled. Both surfaces delegate to the same Node runner (`scripts/framework-check.mjs`), so they cannot drift apart.
 
-Layers that are not configured report **SKIP** instead of PASS and do not count as verified. A layer reports **FAIL** by exiting non-zero, which stops the chain.
+An unconfigured layer reports **SKIP** and earns no verification credit. A required layer with only skipped checks blocks feature closure. A failed command stops the chain even in an optional layer. When the standard runtime suite or a dedicated e2e suite passes, `verify-feature` records its product command alongside the verified commit in the feature's state file.
 
 ### State Files
 
