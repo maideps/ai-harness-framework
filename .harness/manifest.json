@@ -9,7 +9,7 @@
   },
   "featureIdPattern": "^feat-\\d{3}$",
   "frameworkRepository": true,
-  "startupTokenBudget": 9000,
+  "startupTokenBudget": 6000,
   "core": [
     "AGENTS.md",
     "CLAUDE.md",

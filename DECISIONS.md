@@ -1233,7 +1233,7 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 ### D-077: A skill's description says when to use it, and AGENTS.md repeats it
 
 **Date:** 2026-12-02
-**Status:** accepted
+**Status:** accepted; since D-083 AGENTS.md names each shipped skill without repeating its description
 **Context:** An agent decides whether to open a skill from its one-line description alone. Most shipped descriptions said what a skill does ("Running the verification gates honestly…") rather than when it is needed, and in sessions 105 to 111 the review, testing and verification skills were never loaded although their work was done. AGENTS.md's skills list carried a second, shorter wording of each skill, so the two could drift apart.
 **Decision:**
 - Every shipped skill's description starts with when it applies, in the words a task usually arrives in ("Use before every commit and before calling a feature done…, when you run npm run check…"), then says what the skill does.
@@ -1329,3 +1329,27 @@ That last point is why the fix can't be "any SKIP fails": a layer or sub-repo th
 **Decision:** The standard runtime layer requires product tests. In an adopter the stock wrapper checks the graph and WIP, then reports unconnected Node tests or invokes the detected stack. npm runs a chained product tool once. The gate checks the graph itself for a direct product script. It keeps the declared command and records the resolved product command on a successful test layer. A cross-component feature declares `--layer "Required e2e=npm run e2e"` so that check gets its own verdict. The standard chain omits the duplicate e2e step. Optional layers with only SKIP keep that result. Historical evidence and the existing check fingerprint stay intact.
 **Alternatives considered:** Treat every nested SKIP as a failure. That would block bootstrap and features with unrelated optional tools missing. Inferring component boundaries from paths would require project-specific knowledge.
 **Consequences:** A project can start before wiring tests. Closing code needs the product command. Human-approved declarations identify cross-component changes. Custom test runners must signal failure by exit code and report SKIP if they did no work. The gate also recognizes the default Node test reporters with zero passes.
+
+### D-083: AGENTS.md is a short contract; lint checks that it keeps its rules and leads where it says
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Context:** AGENTS.md was 5,796 of the 8,192 estimated tokens a session read to start here. Much of it was a copy. It listed 49 commands that docs/HARNESS.md and `npm run help` also list, and repeated 14 skill descriptions that `npm run skill` prints and Claude Code already lists by itself, because lint required both copies. Its long rules repeated what the skills say. Two gaps came up while measuring. `npm run help` left out 12 commands. And nothing noticed a rule being deleted: with WIP=1, the independent review and the ban on marking `passing` by hand removed and a broken link added, `npm run check` passed, because AGENTS.md is documentation to it and only lint runs.
+**Decision:**
+- AGENTS.md keeps the startup steps, the limits, the eight MUST rules with their enforced-by tags, the autonomy policy, escalation and the end of session. Step-by-step detail stays in the skills, which already had it.
+- Commands: AGENTS.md leads to `npm run help`, which now describes every command and its npm arguments, and to the generated docs/HARNESS.md, whose format does not change. Lint requires both routes instead of 35 command names.
+- Skills: AGENTS.md names each shipped skill by the moment it is needed, and tells an agent that does not already list them to run `npm run skill`. This replaces the part of D-077 that repeated each description.
+- Lint fails when AGENTS.md names a command, skill, file or link that does not exist. README.md already had that check, and both now share it. A path under a directory the manifest lists as instance, or under `.harness/logs/`, may not exist yet.
+- Lint fails, in this repository only, when a mandatory safeguard is gone from its section. It lives in lint, not only in a self-test, because lint is all a docs-only change runs.
+- The session brief prints the autonomy policy, so AGENTS.md no longer asks for a separate read of `.harness/autonomy.json`.
+- `startupTokenBudget` follows D-076's rule. Measured on f25f0fd with only AGENTS.md replaced, a start here goes from 8,187 to 4,617 tokens and one in a new project from 6,933 to 3,379; 4,617 plus 20%, rounded up to the next 500, is 6,000. The skills a feature cycle loads did not grow (10,160 tokens before and after).
+- What the enforced-by tags no longer spell out. The pre-commit hook also checks the commit message against the enabled rules in `.harness/commit-rules.json`. The ban on marking `passing` by hand is backed by the trail when the evidence is bound, but a copied old-format summary or a forged trail still passes. `verify-feature` checks for uncommitted changes before and after the layers, and refuses a HEAD that moved while they ran. `lint:progress-log` compares PROGRESS.md with progress/, and `clean-check` wants "Mistakes caught" filled in. Nothing records which sessions worked on a feature.
+- Where the rules came from, which AGENTS.md carried as comments: harness-engineering-template L03 (a repository needs a verifiable consistent state: check before commit), L08 (state changes go through the gate; a feature that spans sessions loses context), L05 (continuity needs a written handoff), L09 (each layer gates the next) and L12 (structural drift builds up without periodic sweeps). Committing before the gate comes from feat-030 (D-041).
+**Alternatives considered:**
+- Keep the descriptions in AGENTS.md. That costs about 600 tokens a session, and Claude Code reads them twice. Its benefit is that an agent without native skills sees them without running a command.
+- Move the long rules to docs/USAGE.md. Rejected: a pointer there costs about 18,000 tokens when followed, and an adopter's copy is not refreshed by an upgrade, while the skills are.
+- Generate AGENTS.md. Rejected for D-077's reason: it is hand-written prose, and a check keeps it honest.
+- Check the safeguards in every project. Rejected: an adopter may keep its own AGENTS.md.
+**Consequences:**
+- Positive: a session starts on about 3,500 fewer estimated tokens here and in a new project, and losing a rule or a route now fails lint.
+- Negative: Codex and Gemini CLI see when to use each skill only if they run `npm run skill`. The safeguard check proves a rule is present, not that its wording is right, so rewording one means updating its pattern. An upgraded project that lacks new harness scripts fails lint until it adds them; the message says how. An adopter's own AGENTS.md can now fail for a broken reference.

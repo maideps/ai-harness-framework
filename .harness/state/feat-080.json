@@ -1,0 +1,46 @@
+{
+  "state": "active",
+  "evidence": "",
+  "clarifications": [
+    {
+      "question": "What is a mandatory safeguard, and how is a missing one detected?",
+      "answer": "The rules the behavior's first sentence lists: startup steps, human approval of scope, WIP=1, clarify before activate, declared behavior as the spec, independent review, each of the eight MUST rules, the layer order and what SKIP means, each autonomy limit, state files, escalation and end of session. Lint looks for each one in the section it belongs to and names the ones missing. It checks that the rule is there, not that its wording is good; review judges that.",
+      "source": "human"
+    },
+    {
+      "question": "Why does the check belong in lint rather than only in a self-test?",
+      "answer": "AGENTS.md counts as documentation, so npm run check runs only lint when nothing else changed. A self-test alone would not see a safeguard removed in a docs-only change.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What is the route to the commands?",
+      "answer": "AGENTS.md names npm run help, which describes each command and its arguments, and docs/HARNESS.md, the generated inventory whose format stays as it is.",
+      "source": "docs/HARNESS.md"
+    },
+    {
+      "question": "Which commands must npm run help describe?",
+      "answer": "Every Makefile target and every npm script this repository ships, except prepublishOnly, which npm runs by itself when publishing. An adopter's own scripts are not covered.",
+      "source": "package.json"
+    },
+    {
+      "question": "Which missing paths are not broken references?",
+      "answer": "Paths with a placeholder such as <id> or NNN, paths under a directory the manifest lists as instance (progress/, .harness/reviews/, .harness/state/ and so on), and .harness/logs/, which git ignores. A missing file outside them fails, docs/ files included.",
+      "source": ".harness/manifest.json"
+    },
+    {
+      "question": "What happens in a project that keeps its own AGENTS.md, or one upgraded without its new scripts?",
+      "answer": "Lint already fails there today, asking for 35 commands and 14 descriptions. Now it asks for the two routes and the skill names, and names each command, skill or file that does not exist. For missing harness commands it points to harness-upgrade --scripts-only. Lint never edits AGENTS.md. The safeguard check runs only in the framework repository, where AGENTS.md ships from.",
+      "source": "human"
+    },
+    {
+      "question": "Which files change and which stay untouched?",
+      "answer": "AGENTS.md, scripts/framework-check.mjs, its self-tests, the write-skill skill, both usage guides, README.md, DECISIONS.md and startupTokenBudget in .harness/manifest.json. Earlier declarations and evidence, the other skills' workflows, harness-upgrade, create-harness and the entry files stay as they are.",
+      "source": "human"
+    },
+    {
+      "question": "How is the sentence about startupTokenBudget verified?",
+      "answer": "Lint compares the measured total with the budget on every run. The measurement and the calculation, the rule D-076 set, are recorded in the new decision and the session note.",
+      "source": "DECISIONS.md"
+    }
+  ]
+}
