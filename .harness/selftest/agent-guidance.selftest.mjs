@@ -58,7 +58,12 @@ test("adoption guide puts project-specific agent rules in docs/STANDARDS.md", ()
     assert.match(usage, /project's own agent rules in `docs\/STANDARDS\.md`/);
     assert.match(
       usage,
-      /existing files untouched, but a later `harness-upgrade` overwrites those CORE files/,
+      /A full `harness-upgrade` overwrites those CORE files/,
+    );
+    assert.match(usage, /--scripts-only --dry-run/);
+    assert.match(
+      usage,
+      /`--apply-scripts` only for a full upgrade.*`AGENTS\.md` and `CLAUDE\.md`/,
     );
     assert.match(usage, /templates\/docs\/STANDARDS\.md \| docs\/STANDARDS\.md/);
   }

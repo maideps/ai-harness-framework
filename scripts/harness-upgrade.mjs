@@ -228,8 +228,7 @@ export function migrateLegacySelfTests(root, files) {
 }
 
 // Harness commands (`node scripts/...`) the adopter's package.json does not define yet.
-// package.json is adopter-owned, so the upgrade reports them with the line to add instead of
-// editing it. Only missing names count: adopters legitimately extend commands such as lint.
+// Only missing names count: adopters legitimately extend commands such as lint.
 export function missingHarnessScripts(root, harnessRoot = HARNESS_ROOT) {
   const scripts = (file) => {
     try {
@@ -264,7 +263,8 @@ export function missingMakeTargets(root, harnessRoot = HARNESS_ROOT) {
   // Every target of a rule line, multi-target (`lint test:`) and double-colon ones included, so a
   // target the adopter has is never appended again now that --apply-scripts writes these (feat-074).
   // `X := y` and `X ::= y` are assignments, not rules.
-  const defined = new Set([...theirs.matchAll(/^([A-Za-z][\w\- \t]*?)[ \t]*:{1,2}(?![:=])/gm)].flatMap((match) => match[1].trim().split(/[ \t]+/)));
+  const rules = theirs.replace(/\\\n[ \t]*/g, " ");
+  const defined = new Set([...rules.matchAll(/^ *([^ \t#:=\r\n][^#:=\r\n]*?):{1,2}(?![:=])/gm)].flatMap((match) => match[1].trim().split(/[ \t]+/)));
   const lines = ours.split("\n");
   const missing = [];
   lines.forEach((line, index) => {
@@ -279,16 +279,17 @@ export function missingMakeTargets(root, harnessRoot = HARNESS_ROOT) {
   return missing;
 }
 
-// ---- Adding the missing commands with --apply-scripts (feat-074, D-079) ------------------
+// ---- Adding the missing commands with --apply-scripts or --scripts-only -----------------
 // Pasting ten scripts and eleven make targets by hand is what an upgrade asked of ai-agentops.
 // When asked, the upgrade adds them itself: new names only, nothing existing is changed.
 
 // package.json with the scripts added after the adopter's own (a `scripts` object created when
-// there is none), or null when printing the parsed file back, with its first line ending, would
-// change any byte: other indentation, key spacing, one-line objects, mixed line endings.
-function addHarnessScriptsText(text, missing) {
+// there is none). Full upgrades keep their original round-trip check. Commands alone can
+// also use the compact representation without introducing indentation or a final newline.
+function addHarnessScriptsText(text, missing, allowCompact) {
   const eol = /\r?\n/.exec(text)?.[0] ?? "\n";
-  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
+  const compact = allowCompact && !text.trimEnd().includes("\n");
+  const indent = compact ? 0 : /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
   let data;
   try {
     data = JSON.parse(text);
@@ -296,11 +297,29 @@ function addHarnessScriptsText(text, missing) {
     return null;
   }
   const print = (value) => `${JSON.stringify(value, null, indent)}${text.endsWith("\n") ? "\n" : ""}`.replace(/\n/g, eol);
-  if (!data || typeof data !== "object" || Array.isArray(data) || print(data) !== text) return null;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const roundTrips = print(data) === text;
+  if (!roundTrips && !compact) return null;
+  const hasScripts = "scripts" in data;
   data.scripts ??= {};
   if (typeof data.scripts !== "object" || Array.isArray(data.scripts)) return null;
+  const needsComma = Object.keys(hasScripts ? data.scripts : data).length > 0;
   for (const { name, command } of missing) data.scripts[name] ??= command;
-  return print(data);
+  if (roundTrips) return print(data);
+
+  // Single-line JSON can have spaces around its separators. Insert before the closing
+  // brace of the flat scripts map, then verify the result against the intended object.
+  const map = /"scripts"\s*:\s*\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}/.exec(text);
+  if (hasScripts && !map) return null;
+  const end = hasScripts ? map.index + map[0].length - 1 : text.lastIndexOf("}");
+  const entries = JSON.stringify(Object.fromEntries(missing.map(({ name, command }) => [name, command])));
+  const insert = hasScripts ? entries.slice(1, -1) : `"scripts":${entries}`;
+  const edited = text.slice(0, end) + (needsComma ? "," : "") + insert + text.slice(end);
+  try {
+    return JSON.stringify(JSON.parse(edited)) === JSON.stringify(data) ? edited : null;
+  } catch {
+    return null;
+  }
 }
 
 // The Makefile with each missing block appended and its target added to the first .PHONY rule,
@@ -322,7 +341,7 @@ function addMakeTargetsText(text, missing) {
 
 // A Makefile that includes other files may define targets this upgrade cannot see, and an
 // appended block would override them, so its targets are printed, never added (feat-074).
-const includesOtherFiles = (text) => /^-?s?include[ \t]/m.test(text);
+const includesOtherFiles = (text) => /^ *-?s?include[ \t]/m.test(text);
 
 // Since feat-040 the full check runs the architecture rules right after lint. package.json and
 // the Makefile are adopter-owned, so an existing adopter's check keeps its old chain: report
@@ -438,7 +457,8 @@ function shippedSkillSurfaces() {
 // (feat-032). A real run applies exactly the plan it reports.
 // A directory without .harness/manifest.json never adopted the harness (or is a typo): upgrading
 // it would fill it with the framework, or overwrite a project's own AGENTS.md, so it is refused (#110).
-export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
+export function upgrade(root, { dryRun = false, applyScripts = false, scriptsOnly = false } = {}) {
+  if (scriptsOnly && applyScripts) throw new Error("--scripts-only and --apply-scripts cannot be combined");
   if (!existsSync(path.join(root, ".harness", "manifest.json"))) {
     const problem = existsSync(root) ? "has no .harness/manifest.json, so it never adopted the harness" : "does not exist";
     throw new Error(`${root} ${problem}. Adopt a project first with: node scripts/create-harness.mjs <dir>`);
@@ -450,8 +470,80 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   if (!adopterManifest) {
     throw new Error(`${path.join(root, ".harness", "manifest.json")} is not valid JSON, so its productRoots and declared files cannot be kept. Fix it and rerun; nothing was written`);
   }
-  const skills = shippedSkillSurfaces();
   const report = { dryRun, overwritten: [], preserved: [] };
+  const addCommands = applyScripts || scriptsOnly;
+  const checkFull = scriptsOnly ? null : planCheckFullMigration(root);
+  const editsPackageJson = applyScripts && checkFull?.kind === "apply";
+  // check-full is the feat-062 migration's whenever that applies: one instruction, not two.
+  const scriptCandidates = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && checkFull));
+  const packageText = existsSync(path.join(root, "package.json")) ? readFileSync(path.join(root, "package.json"), "utf8") : null;
+  const scriptsAddable = scriptCandidates.length > 0 && packageText !== null && addHarnessScriptsText(packageText, scriptCandidates, scriptsOnly) !== null;
+  const scriptsToAdd = addCommands && scriptsAddable ? scriptCandidates : [];
+  const targetCandidates = missingMakeTargets(root);
+  const makefileText = existsSync(path.join(root, "Makefile")) ? readFileSync(path.join(root, "Makefile"), "utf8") : "";
+  const targetsAddable = targetCandidates.length > 0 && !includesOtherFiles(makefileText);
+  const targetsToAdd = addCommands && targetsAddable ? targetCandidates : [];
+  const commandFiles = [];
+  if (editsPackageJson || scriptsToAdd.length > 0) commandFiles.push("package.json");
+  if (targetsToAdd.length > 0) commandFiles.push("Makefile");
+  if (scriptsOnly) {
+    report.backup = dryRun || commandFiles.length === 0
+      ? { skipped: true, reason: dryRun ? "dry run" : "no changes" }
+      : createBackup(root, [], HARNESS_ROOT, commandFiles);
+  } else {
+    upgradeCore(root, adopterManifest, report, commandFiles);
+  }
+  report.checkFull = checkFull ? { ...checkFull, applied: false } : null;
+  if (editsPackageJson && !dryRun) {
+    const file = path.join(root, "package.json");
+    const edited = checkFullMigrationText(readFileSync(file, "utf8"), checkFull.chain);
+    if (edited === null) {
+      report.checkFull.kind = "manual";
+    } else {
+      writeFileSync(file, edited, "utf8");
+      report.checkFull.applied = true;
+    }
+  }
+  report.addedScripts = [];
+  // Why a listed command or target is not added: the flag was not given, or its file is not one
+  // the upgrade can edit safely. The report says which, so its hint is never one that adds nothing.
+  report.scriptsAddable = scriptsAddable;
+  report.scriptsNotAdded = addCommands && scriptCandidates.length > 0 && !scriptsAddable;
+  report.targetsAddable = targetsAddable;
+  report.targetsNotAdded = addCommands && targetCandidates.length > 0 && !targetsAddable;
+  if (scriptsToAdd.length > 0) {
+    const file = path.join(root, "package.json");
+    const edited = dryRun ? "" : addHarnessScriptsText(readFileSync(file, "utf8"), scriptsToAdd, scriptsOnly);
+    if (edited === null) {
+      report.scriptsNotAdded = true;
+    } else {
+      if (!dryRun) writeFileSync(file, edited, "utf8");
+      report.addedScripts = scriptsToAdd;
+    }
+  }
+  report.addedMakeTargets = targetsToAdd;
+  if (targetsToAdd.length > 0 && !dryRun) {
+    const file = path.join(root, "Makefile");
+    writeFileSync(file, addMakeTargetsText(readFileSync(file, "utf8"), targetsToAdd), "utf8");
+  }
+  // check-full is covered by report.checkFull whenever it applies: one instruction, not two.
+  const added = new Set([...report.addedScripts.map(({ name }) => name), ...report.addedMakeTargets.map(({ target }) => `make:${target}`)]);
+  report.missingScripts = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && report.checkFull) && !added.has(name));
+  report.missingMakeTargets = missingMakeTargets(root).filter(({ target }) => !added.has(`make:${target}`));
+  if (scriptsOnly) return report;
+  report.checkWithoutArch = checkChainsWithoutArch(root);
+  report.envNotIgnored = envNotIgnored(root);
+  const progressFile = ["PROGRESS.md", "progress.md", "claude-progress.md"]
+    .map((name) => path.join(root, name))
+    .find(existsSync);
+  report.legacyProgress = Boolean(progressFile) && !readFileSync(progressFile, "utf8").includes("<!-- BEGIN GENERATED PROGRESS -->");
+  return report;
+}
+
+// Keep every full-upgrade side effect behind the same boundary.
+function upgradeCore(root, adopterManifest, report, commandFiles) {
+  const { dryRun } = report;
+  const skills = shippedSkillSurfaces();
   report.migrated = planLegacySelfTests(root);
   // Run from an adopter that activated an optional component (its self-tests, the adoption
   // matrix), scripts/ holds that component's files (scripts/verify-all). They reach only targets
@@ -483,17 +575,6 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   // safety net independent of git, for a dirty tree or a mustNotEdit file an
   // adopter edited against policy (feat-012, backups live in
   // .harness/backups/, gitignored).
-  const checkFull = planCheckFullMigration(root);
-  const editsPackageJson = applyScripts && checkFull?.kind === "apply";
-  // check-full is the feat-062 migration's whenever that applies: one instruction, not two.
-  const scriptCandidates = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && checkFull));
-  const packageText = existsSync(path.join(root, "package.json")) ? readFileSync(path.join(root, "package.json"), "utf8") : null;
-  const scriptsAddable = scriptCandidates.length > 0 && packageText !== null && addHarnessScriptsText(packageText, scriptCandidates) !== null;
-  const scriptsToAdd = applyScripts && scriptsAddable ? scriptCandidates : [];
-  const targetCandidates = missingMakeTargets(root);
-  const makefileText = existsSync(path.join(root, "Makefile")) ? readFileSync(path.join(root, "Makefile"), "utf8") : "";
-  const targetsAddable = targetCandidates.length > 0 && !includesOtherFiles(makefileText);
-  const targetsToAdd = applyScripts && targetsAddable ? targetCandidates : [];
   // The files the upgrade creates go into the backup as absent ones, so a restore removes
   // them (#111).
   // Claude Code wrappers for the shipped skills follow the harness (feat-071). The adopter's own
@@ -513,8 +594,7 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
         HARNESS_ROOT,
         [
           ...report.migrated.map(({ from }) => from),
-          ...(editsPackageJson || scriptsToAdd.length > 0 ? ["package.json"] : []),
-          ...(targetsToAdd.length > 0 ? ["Makefile"] : []),
+          ...commandFiles,
           ...toCreate,
           ...wrapperWrites.map((item) => item.file),
         ],
@@ -549,79 +629,10 @@ export function upgrade(root, { dryRun = false, applyScripts = false } = {}) {
   report.preserved.push(
     `Makefile, package.json, init.sh, .harness/manifest.json project productRoots, .harness/arch-rules.json, project skills in skills/, your own .claude/skills entries, docs/, README.md, the customisable templates (${keptTemplates.join(", ")}), all INSTANCE state`,
   );
-  report.checkFull = checkFull ? { ...checkFull, applied: false } : null;
-  if (editsPackageJson && !dryRun) {
-    const file = path.join(root, "package.json");
-    const edited = checkFullMigrationText(readFileSync(file, "utf8"), checkFull.chain);
-    if (edited === null) {
-      report.checkFull.kind = "manual";
-    } else {
-      writeFileSync(file, edited, "utf8");
-      report.checkFull.applied = true;
-    }
-  }
-  report.addedScripts = [];
-  // Why a listed command or target is not added: the flag was not given, or its file is not one
-  // the upgrade can edit safely. The report says which, so its hint is never one that adds nothing.
-  report.scriptsAddable = scriptsAddable;
-  report.scriptsNotAdded = applyScripts && scriptCandidates.length > 0 && !scriptsAddable;
-  report.targetsAddable = targetsAddable;
-  report.targetsNotAdded = applyScripts && targetCandidates.length > 0 && !targetsAddable;
-  if (scriptsToAdd.length > 0) {
-    const file = path.join(root, "package.json");
-    const edited = dryRun ? "" : addHarnessScriptsText(readFileSync(file, "utf8"), scriptsToAdd);
-    if (edited === null) {
-      report.scriptsNotAdded = true;
-    } else {
-      if (!dryRun) writeFileSync(file, edited, "utf8");
-      report.addedScripts = scriptsToAdd;
-    }
-  }
-  report.addedMakeTargets = targetsToAdd;
-  if (targetsToAdd.length > 0 && !dryRun) {
-    const file = path.join(root, "Makefile");
-    writeFileSync(file, addMakeTargetsText(readFileSync(file, "utf8"), targetsToAdd), "utf8");
-  }
-  // check-full is covered by report.checkFull whenever it applies: one instruction, not two.
-  const added = new Set([...report.addedScripts.map(({ name }) => name), ...report.addedMakeTargets.map(({ target }) => `make:${target}`)]);
-  report.missingScripts = missingHarnessScripts(root).filter(({ name }) => !(name === "check-full" && report.checkFull) && !added.has(name));
-  report.missingMakeTargets = missingMakeTargets(root).filter(({ target }) => !added.has(`make:${target}`));
-  report.checkWithoutArch = checkChainsWithoutArch(root);
-  report.envNotIgnored = envNotIgnored(root);
-  const progressFile = ["PROGRESS.md", "progress.md", "claude-progress.md"]
-    .map((name) => path.join(root, name))
-    .find(existsSync);
-  report.legacyProgress = Boolean(progressFile) && !readFileSync(progressFile, "utf8").includes("<!-- BEGIN GENERATED PROGRESS -->");
-  return report;
 }
 
-function main() {
-  const args = process.argv.slice(2);
-  const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--dry-run" && arg !== "--apply-scripts");
-  const target = args.find((arg) => !arg.startsWith("--"));
-  if (!target || unknown.length > 0) {
-    if (unknown.length > 0) console.error(`unknown option ${unknown[0]}`);
-    console.error("usage: node scripts/harness-upgrade.mjs <adopter-dir> [--dry-run] [--apply-scripts]");
-    process.exit(1);
-  }
-  const root = path.resolve(target);
-  const dryRun = args.includes("--dry-run");
-  const applyScripts = args.includes("--apply-scripts");
-  let report;
-  try {
-    report = upgrade(root, { dryRun, applyScripts });
-  } catch (err) {
-    console.error(`harness-upgrade: ${err.message}`);
-    process.exit(1);
-  }
-  console.log(`=== harness-upgrade: ${root}${dryRun ? " (dry run: nothing was written)" : ""} ===`);
-  if (dryRun) {
-    console.log("  Backup: none (dry run)");
-  } else if (report.backup.skipped) {
-    console.log(`  Backup: skipped (${report.backup.reason})`);
-  } else {
-    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id} "${root}"`);
-  }
+function printCoreReport(report) {
+  const { dryRun } = report;
   const { added, updated, unchanged } = report.files;
   console.log(
     dryRun
@@ -665,6 +676,38 @@ function main() {
     console.log(`  ${dryRun ? "Would move" : "Moved"} to productRoots (your own files, which the framework's instance list does not name):`);
     for (const entry of report.keptInProductRoots) console.log(`    ${entry}`);
   }
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--dry-run" && arg !== "--apply-scripts" && arg !== "--scripts-only");
+  const target = args.find((arg) => !arg.startsWith("--"));
+  if (!target || unknown.length > 0) {
+    if (unknown.length > 0) console.error(`unknown option ${unknown[0]}`);
+    console.error("usage: node scripts/harness-upgrade.mjs <adopter-dir> [--dry-run] [--scripts-only | --apply-scripts]");
+    process.exit(1);
+  }
+  const root = path.resolve(target);
+  const dryRun = args.includes("--dry-run");
+  const applyScripts = args.includes("--apply-scripts");
+  const scriptsOnly = args.includes("--scripts-only");
+  let report;
+  try {
+    report = upgrade(root, { dryRun, applyScripts, scriptsOnly });
+  } catch (err) {
+    console.error(`harness-upgrade: ${err.message}`);
+    process.exit(1);
+  }
+  console.log(`=== harness-upgrade: ${root}${dryRun ? " (dry run: nothing was written)" : ""} ===`);
+  if (dryRun) {
+    console.log("  Backup: none (dry run)");
+  } else if (report.backup.skipped) {
+    console.log(`  Backup: skipped (${report.backup.reason})`);
+  } else {
+    console.log(`  Backup: ${report.backup.id} (${report.backup.fileCount} file(s)) — restore with: node scripts/harness-backup.mjs restore ${report.backup.id} "${root}"`);
+  }
+  if (scriptsOnly) console.log("  Commands only. Agent manuals and other framework files stay untouched.");
+  else printCoreReport(report);
   if (report.addedScripts.length > 0) {
     console.log(dryRun ? "  Would add harness commands to package.json:" : "  Added harness commands to package.json:");
     for (const { name, command } of report.addedScripts) console.log(`    "${name}": "${command}"`);
@@ -690,6 +733,10 @@ function main() {
       for (const line of block.split("\n")) console.log(`    ${line}`);
     }
     console.log("");
+  }
+  if (scriptsOnly) {
+    if (dryRun) console.log(`  Nothing was written. Apply with: node scripts/harness-upgrade.mjs "${target}" --scripts-only`);
+    return;
   }
   if (report.checkWithoutArch.length > 0) {
     console.log("  The full check now runs the architecture rules after lint (feat-040) — yours does not yet:");

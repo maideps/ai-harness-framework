@@ -113,6 +113,10 @@ git clone https://github.com/maideps/ai-harness-framework.git
 
 # 2. Add the harness to a project (a new folder or one you already have)
 node ai-harness-framework/scripts/create-harness.mjs my-project
+# If you already have a package.json or Makefile, preview the missing commands,
+# review the output, then add them from this same directory.
+node ai-harness-framework/scripts/harness-upgrade.mjs my-project --scripts-only --dry-run
+node ai-harness-framework/scripts/harness-upgrade.mjs my-project --scripts-only
 cd my-project
 
 # 3. Describe your project in README.md, docs/PRODUCT.md and docs/quality-document.md.
@@ -127,7 +131,7 @@ Then open the project in your agent and ask it to work on the next feature. It r
 
 In Claude Code the harness skills are also native skills: `create-harness` writes a wrapper for each one in `.claude/skills/`, so Claude Code offers a skill when its description matches the task, and you can run one yourself, for example `/feature-cycle` to start the loop or `/review` for the reviewer's checklist. After adding a skill of your own under `skills/`, run `npm run skills-sync`.
 
-- **Adding it to a project you already have?** `create-harness` never overwrites a file that already exists, so if your project has its own `package.json`, the harness scripts aren't added to it. Run `node scripts/harness-upgrade.mjs <dir> --apply-scripts` afterwards and it adds the missing ones, leaving yours as they are (or copy them from this repository's [`package.json`](package.json)). Where you already have a `lint`, `typecheck`, `test` or `build` script, chain the two instead of replacing yours ([how](docs/USAGE.md#replacing-lint-typecheck-test-or-build-without-losing-the-harnesss-own-checks-25)).
+- **Adding it to an existing project?** `create-harness` keeps existing files. `--scripts-only` adds missing npm scripts and Make targets while preserving your agent manuals and existing commands. Run it from the framework checkout, which supplies the commands. Where you already have a `lint`, `typecheck`, `test` or `build` script, chain the two instead of replacing yours ([how](docs/USAGE.md#replacing-lint-typecheck-test-or-build-without-losing-the-harnesss-own-checks-25)).
 - **On Windows?** Use Git Bash for `./init.sh`.
 - **Optional add-ons:** `--with devcontainer` (the same container for every agent), `--with mcp` (shared MCP servers), `--with multi-repo` (one verification across several repositories). See the [Usage Guide](docs/USAGE.md).
 
@@ -168,7 +172,7 @@ In Claude Code the harness skills are also native skills: `create-harness` write
 
 ### Adopt it, upgrade it, keep it honest
 
-- **Distribution**: `create-harness`, `harness-upgrade`, and `harness-audit` tools read the manifest as the single source of truth — adopt with one command, upgrade without losing customizations; every upgrade first snapshots the files it will overwrite (`backup-list`, `backup-restore`), and `--dry-run` shows the plan without writing; `--apply-scripts` moves a `check` script the harness shipped to `check-full`, so an older adopter gets the scoped check (a customised `check` is never edited), and adds the harness commands missing from `package.json` and the `Makefile` without changing existing ones; files you added to the manifest's instance list stay classified, in `productRoots`
+- **Full upgrades** refresh framework files and can overwrite local changes to `AGENTS.md`, `CLAUDE.md`, `codex.md`, `GEMINI.md` and `scripts/`. This also applies to `--apply-scripts`, which adds missing commands and can move a shipped `check` chain to `check-full`. Preview a full upgrade with `--dry-run` and use `backup-list` and `backup-restore` to recover previous files. See the [installation guide](docs/USAGE.md#adding-commands-to-an-existing-project).
 - **Proven adoption**: An e2e matrix generates throwaway repos for node/python/go/rust from the seam manifest and runs real feature cycles in each; a customization-survival upgrade test guards the seam contract; CI proves both on Linux with real toolchains
 - **README that matches the repository**: `npm run lint` checks README.md against a conventional structure (title, description, install, usage, license, contents when long) and fails on any command, link or relative inline-code path it finds that doesn't exist; absolute routes are ignored, and so are slash-delimited terms such as MIME types or model IDs unless their first segment exists in the repository or they read as a path (a file extension, a trailing slash, or a leading `./`) (commands are read from inline code and shell or untagged code blocks, not from sample output in a `text` block); `clean-check` fails until README.md changes after each feature passes the gate (unless the feature declares `"readme": "<reason>"`); the `readme-review` skill covers what a check can't: no claim without evidence, no user-visible capability left out
 - **Optional dev container**: `create-harness --with devcontainer` adds an Ubuntu dev container with Node pinned to `.nvmrc`, the product stack's toolchain, and Claude Code, Codex and Gemini CLI preinstalled — the same environment for every agent session

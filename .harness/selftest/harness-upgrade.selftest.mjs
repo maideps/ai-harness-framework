@@ -555,6 +555,92 @@ const runUpgrade = (root, ...args) => {
   return { exit: result.status ?? 1, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 };
 
+for (const indent of [0, 4]) {
+  test(`harness-upgrade --scripts-only: preview, apply and repeat on ${indent ? "indented" : "compact"} package.json (feat-078)`, () => {
+    const pkg = { name: "app", scripts: { test: "node --test", check: indent ? SHIPPED : "npm test", local: "echo ok" }, private: true };
+    const format = (data) => indent ? JSON.stringify(data, null, indent).replace(/\n/g, "\r\n") + "\r\n" : JSON.stringify(data);
+    const root = scriptsAdopter(format(pkg));
+    const makefile = "test lint:\n\t@echo custom $@\n\nlocal:\n\t@echo local\n";
+    write(root, "Makefile", makefile);
+    write(root, "AGENTS.md", "# App rules\n");
+    write(root, "CLAUDE.md", "# App instructions\n");
+    write(root, "scripts/framework-check.mjs", "// local runner\n");
+    try {
+      const before = snapshotTree(root);
+      const scripts = missingHarnessScripts(root);
+      const targets = missingMakeTargets(root);
+      assert.ok(scripts.some(({ name }) => name === "check-full"));
+      assert.ok(targets.some(({ target }) => target === "activate"));
+      const dry = runUpgrade(root, "--scripts-only", "--dry-run");
+      assert.equal(dry.exit, 0, dry.output);
+      assert.match(dry.output, /Would add harness commands/);
+      assert.match(dry.output, /Would add make targets/);
+      assert.match(dry.output, /Apply with: .*--scripts-only/);
+      assert.doesNotMatch(dry.output, /Would overwrite|--apply-scripts/);
+      assert.deepEqual(snapshotTree(root), before);
+
+      const real = runUpgrade(root, "--scripts-only");
+      assert.equal(real.exit, 0, real.output);
+      const additions = (output) => output.split(/\r?\n/).filter((line) => line.startsWith("    "));
+      assert.deepEqual(additions(real.output), additions(dry.output));
+      for (const { name, command } of scripts) pkg.scripts[name] = command;
+      const after = snapshotTree(root);
+      assert.equal(after["package.json"], format(pkg));
+      assert.equal(after.Makefile, makefile + "\n" + targets.map(({ block }) => block).join("\n\n") + "\n");
+      const project = Object.fromEntries(Object.entries(after).filter(([name]) => !name.startsWith(".harness/backups/")));
+      assert.deepEqual(project, { ...before, "package.json": after["package.json"], Makefile: after.Makefile });
+      const [backup] = readdirSync(path.join(root, ".harness/backups"));
+      const saved = JSON.parse(after[`.harness/backups/${backup}/manifest.json`]);
+      assert.deepEqual(saved.files.map(({ path }) => path).sort(), ["Makefile", "package.json"]);
+
+      const repeat = runUpgrade(root, "--scripts-only");
+      assert.equal(repeat.exit, 0, repeat.output);
+      assert.doesNotMatch(repeat.output, /Added harness commands|Added make targets/);
+      assert.deepEqual(snapshotTree(root), after);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("harness-upgrade --scripts-only: keeps spaced one-line JSON and continued Make rules (feat-078)", () => {
+  const pkg = '{ "name": "app", "scripts": { "test": "echo }" } }\n';
+  const root = scriptsAdopter(pkg);
+  const makefile = "  app.zip \\\n  test:\n\t@echo local\n";
+  write(root, "Makefile", makefile);
+  try {
+    const report = upgrade(root, { scriptsOnly: true });
+    assert.ok(report.addedScripts.length > 0 && report.addedMakeTargets.length > 0);
+    const text = readFileSync(path.join(root, "package.json"), "utf8");
+    assert.ok(text.startsWith('{ "name": "app", "scripts": { "test": "echo }" '));
+    assert.equal(JSON.parse(text).scripts.test, "echo }");
+    assert.ok(!report.addedMakeTargets.some(({ target }) => target === "test"));
+    assert.ok(readFileSync(path.join(root, "Makefile"), "utf8").startsWith(makefile));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("harness-upgrade --scripts-only: rejects a full upgrade and respects Make includes (feat-078)", () => {
+  const root = scriptsAdopter('{"name":"app"}\n');
+  write(root, "Makefile", "  include commands.mk\n");
+  try {
+    const before = snapshotTree(root);
+    const mixed = runUpgrade(root, "--scripts-only", "--apply-scripts");
+    assert.notEqual(mixed.exit, 0);
+    assert.match(mixed.output, /--scripts-only.*--apply-scripts/);
+    assert.deepEqual(snapshotTree(root), before);
+    const report = upgrade(root, { scriptsOnly: true });
+    assert.equal(report.targetsNotAdded, true);
+    assert.equal(readFileSync(path.join(root, "Makefile"), "utf8"), before.Makefile);
+    assert.deepEqual(missingHarnessScripts(root), []);
+    restoreBackup(root, report.backup.id);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")), { name: "app" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("harness-upgrade --apply-scripts: moves a shipped chain to check-full, keeps everything else, backs up package.json (feat-062)", () => {
   const text = `{\n    "name": "adopter",\n    "scripts": {\n        "build": "tsc",\n        "check": ${JSON.stringify(SHIPPED)},\n        "zeta": "z"\n    },\n    "private": true\n}\n`;
   const root = scriptsAdopter(text);

@@ -14,7 +14,8 @@ Bringing the harness into a new or existing project.
 
 ## Workflow
 
-1. Copy the CORE files and `templates/` into the repository. CORE ships as-is (`AGENTS.md`, `CLAUDE.md`, `Makefile`, `package.json`, `init.sh`, `scripts/`, `skills/`, `templates/`, `.harness/`).
+1. For an existing project, run `node scripts/create-harness.mjs <dir>` from the framework checkout. Preview missing commands with `node scripts/harness-upgrade.mjs <dir> --scripts-only --dry-run`, then repeat without `--dry-run`. This keeps existing commands and agent manuals. Reserve `--apply-scripts` for full upgrades that can replace `AGENTS.md`, `CLAUDE.md` and framework scripts.
+   For manual installation, copy the CORE files and `templates/` into the repository. CORE ships as-is (`AGENTS.md`, `CLAUDE.md`, `Makefile`, `package.json`, `init.sh`, `scripts/`, `skills/`, `templates/`, `.harness/`).
 2. Place each template at its declared destination — the manifest's `templates` entries carry the mapping machine-readably:
    - `{ "from": "templates/LICENSE", "to": "LICENSE" }` → copy the MIT starter once; the adopter's `LICENSE` is preserved by upgrades.
    - `{ "from": "templates/progress.md", "to": "PROGRESS.md" }` → copy there, then run `node scripts/framework-check.mjs progress-update` after customizing features.
