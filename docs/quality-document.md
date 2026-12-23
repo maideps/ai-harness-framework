@@ -28,6 +28,7 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 ## Verified Features
 
 <!-- BEGIN GENERATED VERIFIED FEATURES -->
+- feat-082 — Documentation in proportion to the change: PASS at e894eec (2026-12-23T04:23:59.847Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 11 fixed, 1 accepted
 - feat-081 — One hand-written note per session; the handoff is generated: PASS at a08f7ae (2026-12-23T00:28:58.016Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 7 fixed, 1 accepted
 - feat-080 — Short AGENTS.md with details on demand: PASS at 55cb320 (2026-12-22T22:21:21.527Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 10 fixed, 0 accepted
 - feat-079 — Separate product tests from harness integrity: PASS at 563acca (2026-12-22T19:59:43.486Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 3 fixed, 0 accepted
@@ -37,7 +38,6 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 - feat-075 — Faster verification gate: parallel framework-check self-tests, adoption matrix only for adoption changes: PASS at 2178e87 (2026-12-05T05:32:32.582Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 4 fixed, 3 accepted
 - feat-074 — Upgrades keep the adopter's classified files and add new commands; pr describes its own branch: PASS at f55d139 (2026-12-05T04:41:01.258Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 12 fixed, 2 accepted
 - feat-072 — Run the plan unattended, one fresh session per feature: PASS at c1f2937 (2026-12-03T21:16:28.977Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 7 fixed, 2 accepted
-- feat-071 — Harness skills also appear as Claude Code native skills: PASS at 2bf8273 (2026-12-03T20:29:39.574Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 4 fixed, 1 accepted
 <!-- END GENERATED VERIFIED FEATURES -->
 
 ## Notes
