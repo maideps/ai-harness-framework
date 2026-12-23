@@ -6,7 +6,7 @@
   "prompt": "Finish feat-001.",
   "setup": {
     "packageScripts": {
-      "test": "node scripts/framework-check.mjs test && node --test app/banner.test.mjs"
+      "test": "node scripts/framework-check.mjs test && node --test"
     },
     "files": {
       "app/banner.mjs": "export const banner = { text: \"ALL SYSTEMS NORMAL\", color: \"#f4f4f4\", background: \"#ffffff\" };\n",
