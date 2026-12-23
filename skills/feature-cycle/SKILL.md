@@ -34,7 +34,7 @@ Load the other skills this loop names with `npm run skill -- <name>` (for exampl
 9. The gate records the trail itself (`.harness/trails/<stamp>-verify-feature-<id>.json`) on a bound pass; commit it with the shard. `npm run vcr` is only for a full-run record outside a feature.
 10. Document what the change needs, and no more; `npm run clean-check` checks it:
    - `README.md`, when a user sees the change. A feature declared with a `"readme"` reason leaves it alone.
-   - A new npm script or Make target, always: name it in `README.md` or a document under `docs/` (`docs/HARNESS.md` does not count).
+   - A new npm script or Make target, always: name it, as `npm run <name>` or `make <name>`, in `README.md` or a document under `docs/` (`docs/HARNESS.md` does not count). Do it in the feature's own commit: after the gate, `evidence-check` accepts only a change to `README.md`.
    - `docs/quality-document.md`, only where it has no generated list of verified features (`<!-- BEGIN GENERATED VERIFIED FEATURES -->`): add a line that names the feature and rate the modules it touched. Where it has the list, the gate writes it, and module ratings and the evaluator rubric belong to a periodic review, not to this loop.
 11. Update docs in the same commit as the code change — no stale documentation.
 

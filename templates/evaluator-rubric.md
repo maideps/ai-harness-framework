@@ -52,12 +52,12 @@ Score the work finished since the last periodic review against these dimensions.
 
 ---
 
-## Sprint Scorecard
+## Review Scorecard
 
-| Sprint | Feature | Correctness | Completeness | Cleanliness | Continuity | Overall |
+| Review | Features covered | Correctness | Completeness | Cleanliness | Continuity | Overall |
 |---|---|---|---|---|---|---|
-| [date] | [feat-id] | [A-F] | [A-F] | [A-F] | [A-F] | [A-F] |
+| [date] | [first to last feature since the previous review] | [A-F] | [A-F] | [A-F] | [A-F] | [A-F] |
 
 ## Notes
 
-[Add sprint-specific evaluation notes here.]
+[Add notes on this review here.]

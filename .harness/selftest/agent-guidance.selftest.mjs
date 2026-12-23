@@ -122,12 +122,23 @@ test("the shipped templates carry the marks and agree with AGENTS.md on the spri
   if (!FRAMEWORK) return;
   assert.doesNotMatch(read("templates/sprint-contract.md"), /Fill this out before starting a feature/);
   assert.match(read("templates/sprint-contract.md"), /only when/i);
+  assert.doesNotMatch(read("templates/sprint-contract.md"), /What I Will Build|How I Will Verify|Depends on/, "the declaration already says it");
+  assert.match(read("templates/sprint-contract.md"), /## Risks[\s\S]*## Commit Plan/);
   assert.match(read("templates/evaluator-rubric.md"), /periodic review/);
+  assert.doesNotMatch(read("templates/evaluator-rubric.md"), /\| Sprint \| Feature \||\[feat-id\]/, "one row per review, not per feature");
   const checklist = read("templates/clean-state-checklist.md");
   assert.match(checklist, /README\.md.*`"readme"`/);
   assert.match(checklist, /new npm script or Make target/);
   assert.doesNotMatch(checklist, /quality-document\.md` updated for modules touched/);
   assert.match(checklist, /new files have appropriate file headers/, "only the ratings and the rubric stop being asked for");
+});
+
+test("a new command is documented before the gate, or in README.md after it (feat-082)", () => {
+  // evidence-check refuses any other document that changes after the evidence commit.
+  for (const file of ["skills/feature-cycle/SKILL.md", "skills/session-handoff/SKILL.md", ...guides("USAGE.md")]) {
+    assert.match(read(file), /after the gate[^\n]*only[^\n]*`README\.md`/i, file);
+  }
+  for (const file of guides("USAGE.md")) assert.doesNotMatch(read(file), /clean-check` checks each line/, file);
 });
 
 test("the guides and skills say when README.md changes and that a new command is always documented (feat-082)", () => {

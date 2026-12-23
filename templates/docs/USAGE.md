@@ -144,16 +144,16 @@ README.md describes the app being built, and says nothing more and nothing less 
 
 ## What Closing a Feature Documents
 
-A change asks only for the documentation it needs (feat-082, D-085). `npm run clean-check` checks each line:
+A change asks only for the documentation it needs (feat-082, D-085). `npm run clean-check` checks that `README.md` changed, that each new command is named and that each feature is listed. Whether the text is right, and the ratings, are for you and the review:
 
 | The change | What you write |
 |---|---|
 | A user sees it | `README.md`, in the feature's commit or after it |
 | No user sees it | Nothing in `README.md`: the declaration says why, with `npm run add-feature -- <id> <name> --readme "<reason>"`, approved with the rest of it |
-| It adds an npm script or a Make target | Its name, with what it does and when to use it, in `README.md` or a document under `docs/`, whatever the `readme` reason |
+| It adds an npm script or a Make target | Its name, with what it does and when to use it, in `README.md` or a document under `docs/`, whatever the `readme` reason. Write it in the feature's commit: after the gate, `evidence-check` accepts only a change to `README.md` |
 | It passed the gate | Nothing in `docs/quality-document.md` when that document has the generated list below; otherwise a line that names the feature, and ratings for the modules it touched |
 
-**New commands.** They are the npm scripts and Make targets that did not exist in the commit that added the previous session note, npm hooks and commands added by `harness-upgrade` included. A document names one when it shows `npm run <name>` anywhere, or `make <name>` or the name alone as code. `docs/HARNESS.md` does not count, because it lists every command by itself. On the first session note, or when git does not have the previous one's commit, clean-check says the commands were not checked.
+**New commands.** They are the npm scripts and Make targets that did not exist in the commit that added the previous session note, npm hooks and commands added by `harness-upgrade` included. A document names one when it shows `npm run <name>` anywhere, or `make <name>` as code; the name alone is not enough, because it may be a file or a tool. A target with a dot or a slash counts as a command when `.PHONY` lists it, and one named through a variable is not read. `docs/HARNESS.md` does not count, because it lists every command by itself. On the first session note, or when git does not have the previous one's commit, clean-check says the commands were not checked.
 
 **The generated list.** `docs/quality-document.md` can list the last ten features that passed the gate by itself: commit, date, result per layer, SKIPs and review findings. Two marks, each on its own line, say where:
 

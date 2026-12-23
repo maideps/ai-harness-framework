@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -85,7 +85,7 @@ test("add-feature --readme: the feature closes without a README change; one with
     pass(root, "feat-001");
     assert.match(section(root, "README"), /\[PASS\]/);
     pass(root, "feat-002", day(2));
-    assert.match(section(root, "README"), /\[FAIL\] README\.md was last changed before feat-002 passed/);
+    assert.match(section(root, "README"), /\[FAIL\] README\.md was last changed before feat-002 passed.*if users see no change, ask a person to approve/);
   } finally {
     cleanup(root);
   }
@@ -130,14 +130,51 @@ test("clean-check: a new npm script or Make target must be named in README.md or
       assert.match(section(root, "New Commands"), /`npm run export`/);
       assert.doesNotMatch(section(root, "New Commands"), /export:csv|make seed/);
 
-      write(root, "docs/guide.md", "Run `npm run export:csv` or `make seed`. `export` writes a file.\n\n```bash\nmake print   # on paper\n```\n");
+      // A name alone in backticks may be a file, a key or a tool: it documents no command.
+      write(root, "docs/guide.md", "Run `npm run export:csv` or `make seed`. The `export` key names a `print` tool.\n");
+      assert.match(section(root, "New Commands"), /`npm run export`, `make export`, `make print`\. .*evidence-check/);
+
+      write(root, "docs/guide.md", "Run `npm run export:csv` or `make seed`. `npm run export` writes a file.\n\n```bash\nmake export\nmake print   # on paper\n```\n");
       assert.match(section(root, "New Commands"), /\[PASS\] README\.md or docs\/ names each new command: export, export:csv, print, seed$/m);
       rmSync(path.join(root, "docs/guide.md"));
-      write(root, "README.md", "# App\n\nnpm run export, npm run -s export:csv, then `make print seed`.\n");
+      write(root, "README.md", "# App\n\nnpm run export, npm run -s export:csv, then `make print seed export`.\n");
       assert.match(section(root, "New Commands"), /\[PASS\]/);
     } finally {
       cleanup(root);
     }
+  }
+});
+
+test("clean-check: reads every target a Makefile's rules define, and nothing from its text (feat-082)", () => {
+  const root = repo();
+  try {
+    write(root, "progress/002-2026-10-02.md", "### Session 002 — 2026-10-02 — Now\n\n- Session notes.\n");
+    write(root, "Makefile", [
+      "define HELP",
+      "Usage: make <target>",
+      "Targets you can run: see below",
+      "endef",
+      "ifeq ($(CI),a:b)",
+      "endif",
+      ".PHONY: check db.reset docker/build",
+      "check:",
+      "\t@echo not: a rule",
+      "db.reset: check",
+      "_seed 2fa:",
+      "docker/build:",
+      "main.o: main.c",
+      "one \\",
+      "  two: check",
+      "\t@echo a \\",
+      "three: b",
+      "",
+    ].join("\n"));
+    const named = [...section(root, "New Commands").matchAll(/`make ([^`]+)`/g)].map((match) => match[1]);
+    assert.deepEqual(named.sort(), ["2fa", "_seed", "db.reset", "docker/build", "one", "two"]);
+    write(root, "docs/guide.md", "`make 2fa _seed`, `make db.reset`, `make docker/build`, `make one two`.\n");
+    assert.match(section(root, "New Commands"), /\[PASS\]/);
+  } finally {
+    cleanup(root);
   }
 });
 
@@ -203,6 +240,11 @@ test("progress-update: writes the last ten verified features between the marks a
       assert.equal(run(root, "lint:progress-log").exit, 1);
     }
 
+    // A finding opened after the gate is not hidden behind the settled ones.
+    write(root, ".harness/reviews/feat-002.md", "Reviewer: subagent\n\n## Findings\n\n- [fixed abc1234] one\n- [open] two\n");
+    ok(run(root, "progress-update"));
+    assert.match(read(root, QUALITY), /feat-002 — .*review by subagent: 1 fixed, 0 accepted, 1 open\r?\n/);
+
     // Broken marks: nothing is guessed, and nothing is written.
     setState(root, "feat-012", "passing", evidence("abcffff", day(29)));
     const dashboard = read(root, "PROGRESS.md");
@@ -213,6 +255,9 @@ test("progress-update: writes the last ten verified features between the marks a
       assert.match(refused.output, /docs\/quality-document\.md must have one pair of marks/);
       assert.equal(read(root, QUALITY), broken);
       assert.equal(read(root, "PROGRESS.md"), dashboard);
+      const notes = readdirSync(path.join(root, "progress"));
+      assert.match(run(root, "progress-new", ["Next"]).output, /docs\/quality-document\.md must have one pair of marks/);
+      assert.deepEqual(readdirSync(path.join(root, "progress")), notes, "a refused note leaves nothing behind");
     }
   } finally {
     cleanup(root);
@@ -296,6 +341,10 @@ test("ratings-age: counts the features that passed since the ratings table last 
     commitAll(root, "close feat-002; another table and its column widths are not ratings");
     pass(root, "feat-003", day(3));
     assert.match(age(), new RegExp(`^2 features passed .*\\(${rated}.*: feat-002, feat-003$`));
+    // A change to the shard of a feature that had already passed is not a new pass.
+    const shard = JSON.parse(read(root, ".harness/state/feat-001.json"));
+    write(root, ".harness/state/feat-001.json", `${JSON.stringify({ ...shard, clarifications: "none" }, null, 2)}\n`);
+    assert.match(age(), /^2 features passed /);
   } finally {
     cleanup(root);
   }

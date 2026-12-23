@@ -353,6 +353,8 @@ test("progress-new: writes the next note with the exact heading and sections, an
     for (const section of ["Goal", "Sprint contract", "Completed", "Verification run", "Files or artifacts updated", "Known risk or unresolved issue", "Next best step"]) {
       assert.match(note, new RegExp(`^- ${section}: `, "m"), section);
     }
+    // The contract is the declaration: the note says so instead of asking for it again (feat-082).
+    assert.match(note, /^- Sprint contract: .*approved declaration and recorded clarifications/m);
     const lint = run(root, "lint:progress-log");
     assert.equal(lint.exit, 0, lint.output);
     assert.match(lint.output, /Progress dashboard is current \(1 session\)/);

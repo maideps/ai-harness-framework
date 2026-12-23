@@ -297,6 +297,8 @@ const SESSION_NOTE_SECTIONS = [
   "Known risk or unresolved issue",
   "Next best step",
 ];
+// Nobody writes the contract again: it is the declaration (feat-082).
+const SPRINT_CONTRACT = "the approved declaration and recorded clarifications of each feature worked on";
 
 function localDate(now = new Date()) {
   const pad = (value) => String(value).padStart(2, "0");
@@ -316,6 +318,8 @@ function newProgressNote(title) {
     fail(`${file} already exists; edit it instead`);
   }
   const singleNote = singleNoteMode();
+  // What updateProgress would refuse is refused before the note exists.
+  qualityDocument();
   if (singleNote) ensureHandoffReplaceable();
   // Skills used comes from the skill loads recorded since the previous note (feat-060).
   const skillsUsed = sessionSkillsForNewNote(`progress/${number}-${date}.md`);
@@ -324,7 +328,7 @@ function newProgressNote(title) {
     "",
     ...(singleNote
       ? [FACTS_START, ...sessionFacts(sessions.at(-1), skillsUsed), FACTS_END, "", ...SINGLE_NOTE_FIELDS.map((field) => `- ${field}: `)]
-      : SESSION_NOTE_SECTIONS.map((section) => `- ${section}: ${section === "Skills used" ? skillsUsed : ""}`)),
+      : SESSION_NOTE_SECTIONS.map((section) => `- ${section}: ${{ "Skills used": skillsUsed, "Sprint contract": SPRINT_CONTRACT }[section] ?? ""}`)),
     "",
   ];
   writeFileSync(file, lines.join(EOL), "utf8");
@@ -649,7 +653,8 @@ function reviewFindings(featureId, none = "") {
   if (!existsSync(file)) return "";
   const { findings } = parseReview(readText(file));
   const count = (status) => findings.filter((finding) => finding.status === status).length;
-  return findings.length > 0 ? `: ${count("fixed")} fixed, ${count("accepted")} accepted` : none;
+  const open = count("open");
+  return findings.length > 0 ? `: ${count("fixed")} fixed, ${count("accepted")} accepted${open > 0 ? `, ${open} open` : ""}` : none;
 }
 
 // Where a session's facts start: the commit that added the previous note. The first note covers
@@ -967,7 +972,15 @@ function ratingsAge() {
   if (isShallowEdge(commit)) return unknown("this shallow clone does not reach the commit that last changed the ratings");
   const touched = featuresTouchedSince(commit);
   const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
-  const passed = features.filter((feature) => getFeatureState(feature) === "passing" && touched.has(feature.id));
+  // A shard also changes without a new pass, so its evidence is compared with the one it had then.
+  const evidenceThen = (id) => {
+    try {
+      return JSON.parse(gitCapture(["show", `${commit}:./${featureStateDir}/${id}.json`])).evidence;
+    } catch {
+      return null;
+    }
+  };
+  const passed = features.filter((feature) => getFeatureState(feature) === "passing" && touched.has(feature.id) && feature.evidence !== evidenceThen(feature.id));
   return since(passed.map((feature) => feature.id), gitCapture(["log", "-1", "--format=%h, %cs", commit]));
 }
 
@@ -2313,12 +2326,17 @@ function commandNames() {
   return { scripts, targets };
 }
 
-// The targets a Makefile's rules define, several to a rule included. NAME := value is a variable,
-// and a file a rule builds (out/app, main.o) is not a command.
+// The targets a Makefile's rules define, several to a rule and continued lines included. NAME := value
+// is a variable and a define block is text. A name with a dot or a slash is a file a rule builds
+// (main.o, out/app) unless .PHONY lists it.
 function makeTargets(makefile) {
-  return [...makefile.matchAll(/^([A-Za-z][^:=#$"'`\r\n]*?)\s*::?(?![:=])/gm)]
-    .flatMap((rule) => rule[1].split(/\s+/))
-    .filter((name) => /^[\w-]+$/.test(name));
+  const rules = [...normalizeEol(makefile)
+    .replace(/\\\n[ \t]*/g, " ")
+    .replace(/^ *define\b[\s\S]*?^ *endef\b/gm, "")
+    .matchAll(/^ *([^\s:=#$%"'`][^:=#$%"'`\n]*?) *::?(?![:=])(.*)$/gm)]
+    .map(([, names, needs]) => ({ names: names.split(/\s+/), needs: needs.split("#")[0].split(/\s+/) }));
+  const phony = new Set(rules.filter(({ names }) => names.includes(".PHONY")).flatMap(({ needs }) => needs));
+  return rules.flatMap(({ names }) => names).filter((name) => /^\w[\w-]*$/.test(name) || (phony.has(name) && /^\w[\w./-]*$/.test(name)));
 }
 
 // A document's code as single commands that run at the repository root. `cd web`, when the
@@ -3071,7 +3089,7 @@ function readmeFreshness(verifiedIds) {
   if (ancestor.status === 1) {
     return {
       level: "fail",
-      message: `README.md was last changed before ${id} passed (${evidence.commit}). Contrast it with the repository (the readme-review skill) and update it to describe what the app does now, or, if users see no change, declare "readme": "<reason>" on ${id} in feature_list.json`,
+      message: `README.md was last changed before ${id} passed (${evidence.commit}). Contrast it with the repository (the readme-review skill) and update it to describe what the app does now, or, if users see no change, ask a person to approve a "readme": "<reason>" on ${id} in feature_list.json`,
     };
   }
   return { level: "warn", message: `cannot tell whether README.md changed after ${id} passed: commit ${evidence.commit} is not in this clone's history` };
@@ -3083,14 +3101,14 @@ function readmeFreshness(verifiedIds) {
 
 const DOCUMENT_FILE = /\.(?:mdx?|markdown|txt|rst|adoc|html?)$/i;
 
-// Whether a document names a command: `npm run x` anywhere, `make x` or `yarn x` as code, or its
-// name alone in backticks.
+// Whether a document names a command: `npm run x` anywhere, `make x` or `yarn x` as code. A name
+// alone in backticks does not count: `release` or `coverage` may be a skill, a file or a key.
 function namesCommand({ lines, code }, name) {
   const word = `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w:-]|\\.\\w)`;
   const flags = "(?:\\s+-\\S+)*";
   const run = new RegExp(`\\b(?:npm|pnpm|yarn|bun)${flags}\\s+run(?:-script)?${flags}\\s+${word}`);
   const short = new RegExp(`(?:^|[^\\w-])(?:(?:npm|pnpm|yarn|bun)${flags}|make(?:\\s+[^\\s&|;]+)*?)\\s+${word}`);
-  return run.test(lines.join("\n")) || code.some(([, snippet, fence]) => short.test(snippet) || (fence === undefined && snippet.trim() === name));
+  return run.test(lines.join("\n")) || code.some(([, snippet]) => short.test(snippet));
 }
 
 function checkNewCommands(sessions, check) {
@@ -3128,7 +3146,7 @@ function checkNewCommands(sessions, check) {
   check(
     missing.length === 0,
     `README.md or docs/ names each new command: ${[...new Set(commands.map(({ name }) => name))].sort().join(", ")}`,
-    `Neither README.md nor a document under docs/ names what was added since ${notePath(previous)}: ${missing.map(({ command }) => `\`${command}\``).join(", ")}. Say there what it does and when to use it; docs/HARNESS.md does not count, and a feature's "readme" reason does not cover a new command.`,
+    `Neither README.md nor a document under docs/ names what was added since ${notePath(previous)}: ${missing.map(({ command }) => `\`${command}\``).join(", ")}. Say there what it does and when to use it. For a feature that already passed, use README.md: evidence-check refuses other documents that change after the gate. docs/HARNESS.md does not count, and a feature's "readme" reason does not cover a new command.`,
   );
 }
 
