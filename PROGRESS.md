@@ -152,4 +152,5 @@ After adding or updating a session note, regenerate this file with `node scripts
 - [Session 132 — 2026-12-22 — Short AGENTS.md with details on demand (feat-080)](progress/132-2026-12-22.md)
 - [Session 133 — 2026-12-22 — One hand-written note per session (feat-081)](progress/133-2026-12-22.md)
 - [Session 134 — 2026-12-22 — Documentation in proportion to the change (feat-082)](progress/134-2026-12-22.md)
+- [Session 135 — 2026-12-23 — Connect the tests of the check-the-capture eval](progress/135-2026-12-23.md)
 <!-- END GENERATED PROGRESS -->
