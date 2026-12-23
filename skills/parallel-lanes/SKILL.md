@@ -53,8 +53,8 @@ every state-changing step still needs an explicit human yes.
 7. **Expect — and fix — the one residual conflict.** `lane-suggest`'s independence check
    is dependency-graph safety only; it does not know whether two features touch the same
    files. If a land produces a merge conflict (most likely in the generated
-   `PROGRESS.md`, or in `session-handoff.md` where it is generated), resolve it and re-run `node scripts/framework-check.mjs
-   progress-update`; this is expected occasionally and is not a sign the lanes were
+   `PROGRESS.md`, or in `session-handoff.md` and the list in `docs/quality-document.md` where they are
+   generated), resolve it and re-run `node scripts/framework-check.mjs progress-update`; this is expected occasionally and is not a sign the lanes were
    wrongly judged independent.
 
 ## Rules

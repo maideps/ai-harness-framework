@@ -1041,3 +1041,18 @@ test("harness-upgrade --apply-scripts: a Makefile keeps its own bytes; continued
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// feat-082: the marks that turn the generated block on reach a project's template, never its document.
+test("harness-upgrade: refreshes the quality template and keeps the project's quality document byte for byte (feat-082)", () => {
+  const root = adopter();
+  const theirs = "# Quality\r\n\r\n| Module | Tests |\r\n|---|---|\r\n| app/ | B |\r\n\r\n- ours-1: rated by hand\r\n";
+  write(root, "docs/quality-document.md", theirs);
+  write(root, "templates/quality-document.md", "# Quality Document, as an older harness shipped it\n");
+  try {
+    upgrade(root);
+    assert.match(readFileSync(path.join(root, "templates/quality-document.md"), "utf8"), /<!-- BEGIN GENERATED VERIFIED FEATURES -->/);
+    assert.equal(readFileSync(path.join(root, "docs/quality-document.md"), "utf8"), theirs);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

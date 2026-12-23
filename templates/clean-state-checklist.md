@@ -19,7 +19,7 @@ Run through this checklist at session end to confirm the repository is in a clea
 - [ ] The active feature's `.harness/state/<id>.json` updated with the new state
 - [ ] `DECISIONS.md` updated with any new architectural decisions
 - [ ] `session-handoff.md` filled out (for large sessions)
-- [ ] `docs/quality-document.md` updated for modules touched
+- [ ] `docs/quality-document.md` lists the feature that passed: the gate writes it, or a line by hand where the document has no generated list
 
 ## Startup Path
 
@@ -35,7 +35,8 @@ Run through this checklist at session end to confirm the repository is in a clea
 
 ## Documentation
 
-- [ ] README is current and accurate
+- [ ] README.md describes what users now see, or the feature's declaration says why it does not change (`"readme"`)
+- [ ] Each new npm script or Make target is named in README.md or a document under `docs/`
 - [ ] Architecture docs match code (no stale references)
 - [ ] API docs updated if public interfaces changed
 

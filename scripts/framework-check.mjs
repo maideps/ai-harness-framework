@@ -204,7 +204,8 @@ function progressSessions() {
   return sessions;
 }
 
-function latestFeatureEvidence(features) {
+// Features with evidence, the newest first.
+function featuresByEvidence(features) {
   return features
     .map((feature, index) => {
       const rawEvidence = typeof feature.evidence === "string" ? feature.evidence.trim() : "";
@@ -228,7 +229,11 @@ function latestFeatureEvidence(features) {
       };
     })
     .filter((item) => item.evidence)
-    .sort((a, b) => b.timestamp - a.timestamp || b.index - a.index)[0];
+    .sort((a, b) => b.timestamp - a.timestamp || b.index - a.index);
+}
+
+function latestFeatureEvidence(features) {
+  return featuresByEvidence(features)[0];
 }
 
 function generatedProgressContent() {
@@ -444,6 +449,7 @@ function updateProgress() {
   const updated = replaceGeneratedProgress(current, progressFile);
   const singleNote = singleNoteMode();
   // Everything that can refuse comes before the first write.
+  const quality = qualityDocument();
   const replaced = singleNote ? ensureHandoffReplaceable() : null;
   const sessions = singleNote ? progressSessions() : [];
   if (singleNote) refreshOpenNote(sessions);
@@ -451,6 +457,10 @@ function updateProgress() {
     writeFileSync(progressFile, updated, "utf8");
   }
   pass(`Generated current state and session index in ${progressFile}`);
+  if (quality) {
+    if (!quality.isCurrent) writeFileSync(QUALITY_FILE, quality.updated, "utf8");
+    pass(`Generated the verified features in ${QUALITY_FILE}`);
+  }
   if (!singleNote) return;
   if (!handoffIsCurrent(sessions)) writeFileSync(HANDOFF_FILE, generatedHandoff(sessions), "utf8");
   pass(`Generated ${HANDOFF_FILE} from the feature state and the latest session note${replaced ? `; the hand-written text stays in git: git show ${replaced}:./${HANDOFF_FILE}` : ""}`);
@@ -564,17 +574,23 @@ function noteCommit(session) {
   return gitCapture(["log", "-1", "--diff-filter=A", "--format=%H", "--", notePath(session)]) || null;
 }
 
+// The text before, between and after a pair of marks. null without them.
+function splitMarks(text, file, startMark, endMark, what) {
+  const starts = text.split(startMark).length - 1;
+  const ends = text.split(endMark).length - 1;
+  if (starts === 0 && ends === 0) return null;
+  if (starts !== 1 || ends !== 1 || text.indexOf(endMark) < text.indexOf(startMark)) {
+    fail(`${file} must have one pair of marks around its generated ${what}: ${startMark} and ${endMark}`);
+  }
+  const [before, rest] = text.split(startMark);
+  const [inside, after] = rest.split(endMark);
+  return { before, inside, after };
+}
+
 // The facts block of a note: the text before it, its lines and the text after it. null without one.
 function splitFacts(text, file) {
-  const starts = text.split(FACTS_START).length - 1;
-  const ends = text.split(FACTS_END).length - 1;
-  if (starts === 0 && ends === 0) return null;
-  if (starts !== 1 || ends !== 1 || text.indexOf(FACTS_END) < text.indexOf(FACTS_START)) {
-    fail(`${file} must have one pair of marks around its generated session facts: ${FACTS_START} and ${FACTS_END}`);
-  }
-  const [before, rest] = text.split(FACTS_START);
-  const [facts, after] = rest.split(FACTS_END);
-  return { before, facts: normalizeEol(facts).trim().split("\n"), after };
+  const parts = splitMarks(text, file, FACTS_START, FACTS_END, "session facts");
+  return parts && { before: parts.before, facts: normalizeEol(parts.inside).trim().split("\n"), after: parts.after };
 }
 
 function listed(items, separator = ", ", limit = 12) {
@@ -624,11 +640,16 @@ function lastGateAttempt(features) {
     return [evidence && { ...evidence, id: feature.id, result: "PASS" }, failure && { ...failure, id: feature.id, result: "FAIL" }];
   });
   const [last] = attempts.filter((attempt) => attempt?.timestamp).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-  if (!last) return "none recorded";
-  const file = reviewPath(last.id);
-  const findings = last.review?.reviewer && existsSync(file) ? parseReview(readText(file)).findings : [];
+  return last ? describeAttempt(last, reviewFindings(last.id)) : "none recorded";
+}
+
+// What a feature's review found, as it follows the reviewer's name; "" when its file is not here.
+function reviewFindings(featureId, none = "") {
+  const file = reviewPath(featureId);
+  if (!existsSync(file)) return "";
+  const { findings } = parseReview(readText(file));
   const count = (status) => findings.filter((finding) => finding.status === status).length;
-  return describeAttempt(last, findings.length > 0 ? `: ${count("fixed")} fixed, ${count("accepted")} accepted` : "");
+  return findings.length > 0 ? `: ${count("fixed")} fixed, ${count("accepted")} accepted` : none;
 }
 
 // Where a session's facts start: the commit that added the previous note. The first note covers
@@ -638,18 +659,28 @@ function factsBoundary(previous) {
   if (gitCapture(["rev-parse", "--verify", "--quiet", "HEAD"]) === null) return { unknown: "no git history here" };
   if (!previous) return { commit: null };
   const commit = noteCommit(previous);
-  const cut = commit && gitCapture(["rev-parse", "--is-shallow-repository"]) === "true" && gitCapture(["rev-parse", "--verify", "--quiet", `${commit}^`]) === null;
-  return commit && !cut ? { commit } : { unknown: `git has no commit for ${notePath(previous)}` };
+  return commit && !isShallowEdge(commit) ? { commit } : { unknown: `git has no commit for ${notePath(previous)}` };
+}
+
+// The oldest commit of a shallow clone: git shows it as if it had added every file.
+function isShallowEdge(commit) {
+  return gitCapture(["rev-parse", "--is-shallow-repository"]) === "true" && gitCapture(["rev-parse", "--verify", "--quiet", `${commit}^`]) === null;
+}
+
+function gitLines(...args) {
+  return (gitCapture(["-c", "core.quotePath=false", ...args]) ?? "").split(/\r?\n/).filter(Boolean);
+}
+
+// The ids whose state changed after a commit, in later commits or in the working tree.
+function featuresTouchedSince(commit) {
+  const files = [...gitLines("diff", "--name-only", "--relative", commit, "--", featureStateDir), ...gitLines("ls-files", "--others", "--exclude-standard", "--", featureStateDir)];
+  return new Set(files.map((file) => path.posix.basename(file, ".json")));
 }
 
 function sessionFacts(previous, skillsUsed) {
   const { commit, unknown } = factsBoundary(previous);
   const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
-  const gitLines = (...args) => (gitCapture(["-c", "core.quotePath=false", ...args]) ?? "").split(/\r?\n/).filter(Boolean);
-  const stateFiles = commit
-    ? [...gitLines("diff", "--name-only", "--relative", commit, "--", featureStateDir), ...gitLines("ls-files", "--others", "--exclude-standard", "--", featureStateDir)]
-    : [];
-  const touched = new Set(stateFiles.map((file) => path.posix.basename(file, ".json")));
+  const touched = commit ? featuresTouchedSince(commit) : new Set();
   const worked = features.filter((feature) => {
     const state = getFeatureState(feature) ?? "planned";
     return state === "active" || touched.has(feature.id) || (commit === null && state !== "planned");
@@ -840,6 +871,11 @@ function checkSingleNote(sessions, check) {
 // Validate one dated file per session and make the dashboard an exact rendering
 // of feature shards plus the session files, so neither source can silently drift.
 function ensureProgressLog() {
+  const quality = qualityDocument();
+  if (quality) {
+    if (!quality.isCurrent) fail(QUALITY_STALE);
+    pass(QUALITY_CURRENT);
+  }
   const singleNote = singleNoteMode();
   const progressFile = ["PROGRESS.md", "progress.md", "claude-progress.md"].find(existsSync);
   if (!progressFile) {
@@ -855,6 +891,84 @@ function ensureProgressLog() {
   ensureMistakesCaught(sessions);
   ensureSkillsUsed(sessions);
   if (singleNote) ensureHandoffCurrent(sessions);
+}
+
+// ---- The quality document's generated block (feat-082, D-085) --------------
+// The features that passed the gate last, written by progress-update between two marks. The marks
+// turn it on: a document without them is never written to and keeps the hand-written line per
+// feature. Everything it says comes from tracked files, so every clone renders the same block.
+
+const QUALITY_FILE = "docs/quality-document.md";
+const QUALITY_START = "<!-- BEGIN GENERATED VERIFIED FEATURES -->";
+const QUALITY_END = "<!-- END GENERATED VERIFIED FEATURES -->";
+const QUALITY_FEATURES = 10;
+const QUALITY_CURRENT = `${QUALITY_FILE} lists the features that passed the gate, up to the last ${QUALITY_FEATURES}`;
+const QUALITY_STALE = `${QUALITY_FILE}: the generated list of verified features does not match the feature state and its reviews: it was edited by hand or is out of date. Write outside its marks, then run ${PROGRESS_UPDATE}`;
+
+function verifiedFeatureLines() {
+  const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
+  const verified = featuresByEvidence(features.filter((feature) => getFeatureState(feature) === "passing")).slice(0, QUALITY_FEATURES);
+  if (verified.length === 0) return ["- No feature has passed the gate yet."];
+  return verified.map(({ feature, evidence }) => {
+    const id = `${feature.id} — ${feature.name}:`;
+    const record = parseEvidence(feature);
+    return `- ${record?.timestamp ? describeAttempt({ ...record, id, result: "PASS" }, reviewFindings(feature.id, ": no findings")) : `${id} ${evidence}`}`;
+  });
+}
+
+// The document as progress-update would leave it. null when it is missing or has no marks.
+function qualityDocument() {
+  if (!existsSync(QUALITY_FILE)) return null;
+  const text = readText(QUALITY_FILE);
+  const parts = splitMarks(text, QUALITY_FILE, QUALITY_START, QUALITY_END, "list of verified features");
+  if (!parts) return null;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const updated = [`${parts.before}${QUALITY_START}`, ...verifiedFeatureLines(), `${QUALITY_END}${parts.after}`].join(eol);
+  return { updated, isCurrent: normalizeEol(updated) === normalizeEol(text) };
+}
+
+// What people wrote in the document: its text with nothing between the marks.
+function withoutQualityBlock(text) {
+  const start = text.indexOf(QUALITY_START);
+  const end = text.indexOf(QUALITY_END);
+  return normalizeEol(start === -1 || end < start ? text : `${text.slice(0, start + QUALITY_START.length)}${text.slice(end)}`);
+}
+
+// The rows of the table whose first column is Module, without the spacing of its cells. null when
+// the document has none.
+function ratingsTable(text) {
+  const lines = normalizeEol(text).split("\n").map((line) => line.trim());
+  const start = lines.findIndex((line) => /^\|\s*Module\s*\|/i.test(line));
+  if (start === -1) return null;
+  const end = lines.findIndex((line, index) => index > start && !line.startsWith("|"));
+  return lines.slice(start, end === -1 ? lines.length : end)
+    .filter((line) => !/^[|:\s-]+$/.test(line)) // the line under the header
+    .map((line) => line.split("|").map((cell) => cell.trim()).join("|"))
+    .join("\n");
+}
+
+// Rating the modules and scoring the rubric are periodic, so npm run sweep says how many features
+// passed since the ratings last changed. It never guesses: what git cannot show is unknown.
+function ratingsAge() {
+  const unknown = (reason) => `Cannot tell how many features passed since the last rating: ${reason}`;
+  if (!existsSync(QUALITY_FILE)) return unknown(`${QUALITY_FILE} is missing`);
+  const ratings = ratingsTable(readText(QUALITY_FILE));
+  if (ratings === null) return unknown(`${QUALITY_FILE} has no table whose first column is Module`);
+  if (gitCapture(["rev-parse", "--verify", "--quiet", "HEAD"]) === null) return unknown("no git history here");
+  const ratingsAt = (commit) => {
+    const text = gitCapture(["show", `${commit}:./${QUALITY_FILE}`]);
+    return text === null ? null : ratingsTable(text);
+  };
+  const since = (ids, when) => `${ids.length} feature${ids.length === 1 ? "" : "s"} passed the gate since the ratings in ${QUALITY_FILE} last changed (${when})${ids.length > 0 ? `: ${listed(ids)}` : ""}`;
+  if (ratingsAt("HEAD") !== ratings) return since([], "not committed yet");
+  // Only commits that changed a line with a table cell; the parent says whether it was this table.
+  const commit = gitLines("log", "-G[|]", "--format=%H", "--", QUALITY_FILE).find((hash) => ratingsAt(hash) !== ratingsAt(`${hash}^`));
+  if (!commit || ratingsAt(commit) !== ratings) return unknown(`git does not show which commit last changed the ratings in ${QUALITY_FILE}`);
+  if (isShallowEdge(commit)) return unknown("this shallow clone does not reach the commit that last changed the ratings");
+  const touched = featuresTouchedSince(commit);
+  const { features } = existsSync("feature_list.json") ? loadFeaturesWithState() : { features: [] };
+  const passed = features.filter((feature) => getFeatureState(feature) === "passing" && touched.has(feature.id));
+  return since(passed.map((feature) => feature.id), gitCapture(["log", "-1", "--format=%h, %cs", commit]));
 }
 
 // Every skill a session note says it used must be a skill folder under skills/ (feat-059,
@@ -1246,10 +1360,10 @@ function ensureStartupTokenBudget() {
 
 // Every mistake caught in a session must become a check, or say why it cannot (feat-042,
 // D-053): "- Mistakes caught: none", or one entry per mistake, inline or as nested bullets,
-// each "<mistake> → rule: <arch rule id> | test: <name> | lint: <check> | no check possible:
-// <reason>". Notes are checked from the first one that has the section, so a project's older
-// notes never fail; from there on, every note needs it.
-const MISTAKE_FORMS = "rule: <arch rule id>, test: <name>, lint: <check>, or no check possible: <reason>";
+// each "<mistake> → test: <name> | lint: <check> | rule: <arch rule id> | no check possible:
+// <reason>", the nearest check first (feat-082). Notes are checked from the first one that has the
+// section, so a project's older notes never fail; from there on, every note needs it.
+const MISTAKE_FORMS = "test: <name>, lint: <check>, rule: <arch rule id>, or no check possible: <reason>";
 
 function mistakesCaughtEntries(text) {
   const lines = text.split(/\r?\n/);
@@ -1328,7 +1442,7 @@ function ensureNoPlaceholders({ warnOnly = false } = {}) {
     }
     const from = templateSourceFor(doc);
     if (!from || !existsSync(from)) continue;
-    if (normalizeEol(readText(doc)) === normalizeEol(readText(from))) {
+    if (withoutQualityBlock(readText(doc)) === withoutQualityBlock(readText(from))) {
       problems.push(`${doc} is unchanged from its template (${from}) — fill it in with this project's own content`);
     }
   }
@@ -1562,7 +1676,7 @@ function parseAddFeatureArgs(args) {
   const options = { layers: [] };
   const nameParts = [];
   const seenOptions = new Set();
-  const valueOptions = new Set(["--behavior", "--verification", "--depends", "--layer"]);
+  const valueOptions = new Set(["--behavior", "--verification", "--depends", "--layer", "--readme"]);
   let parsingOptions = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -1575,7 +1689,7 @@ function parseAddFeatureArgs(args) {
       fail(`unknown add-feature option ${arg}`);
     }
     const value = args[++i];
-    if (!value || value.startsWith("--")) {
+    if (!value?.trim() || value.startsWith("--")) {
       fail(`add-feature option ${arg} requires a value`);
     }
     if (arg === "--layer") {
@@ -1659,7 +1773,7 @@ function confirmationLayerCommand(extraLayers, packageJsonPath = "package.json")
 function addFeature(featureId, featureArgs) {
   const { name, options } = parseAddFeatureArgs(featureArgs);
   if (!featureId || !name.trim()) {
-    fail("usage: node scripts/framework-check.mjs add-feature <id> <name> [--behavior <text>] [--verification <text>] [--depends a,b] [--layer label=cmd]");
+    fail("usage: node scripts/framework-check.mjs add-feature <id> <name> [--behavior <text>] [--verification <text>] [--depends a,b] [--layer label=cmd] [--readme <reason>]");
   }
   validateFeatureId(featureId);
   const data = loadFeatures();
@@ -1677,6 +1791,7 @@ function addFeature(featureId, featureArgs) {
     behavior: options.behavior ?? "TODO: describe the single target behavior this feature implements.",
     verification: options.verification ?? "TODO: describe how completion is verified end-to-end.",
     dependencies: options.dependencies ?? [],
+    ...(options.readme ? { readme: options.readme } : {}),
     layers: [
       { label: "Layer 1: Static checks", cmd: "npm run lint", repair: "Fix static-analysis issues and rerun the layer command." },
       { label: "Layer 2: Runtime tests", cmd: "npm run test", required: true, repair: "Connect product tests in package.json or install the stack's test tool, then rerun npm run test." },
@@ -1701,6 +1816,7 @@ const CLARIFY_QUESTIONS = [
   "What happens on each error case: what is reported, and what is left unchanged?",
   "Which files and docs will the change touch, and which must stay untouched?",
   "Is every sentence of the behavior checked by something the verification names?",
+  "Will a user see the change in README.md? If not, does the declaration give the reason (\"readme\")? A new npm script or Make target is documented either way.",
 ];
 
 const VAGUE_WORDS = /\b(etc|appropriately|properly|as needed|should handle|tbd|todo)\b/gi;
@@ -1772,6 +1888,7 @@ function clarifyFeature(featureId, clarifyArgs) {
     "Verification:",
     `  ${feature.verification ?? ""}`,
     `Dependencies: ${(feature.dependencies ?? []).join(", ") || "none"}`,
+    `README.md: ${feature.readme ? `needs no change — ${feature.readme}` : "must change after the feature passes (no \"readme\" reason declared)"}`,
     "Questions — answer each from the repository (cite the file) or ask the human:",
     ...CLARIFY_QUESTIONS.map((question, index) => `  ${index + 1}. ${question}`),
     flags.length ? "Flags:" : "Flags: none",
@@ -1878,6 +1995,7 @@ const SHAPE_QUESTIONS = [
   "What must not change?",
   "How will it be verified: which tests or commands?",
   "What does it depend on: declared features or other work?",
+  "Will a user see the change? If not, what is the reason README.md stays as it is (--readme)? A new npm script or Make target is documented either way.",
 ];
 const SHAPE_ITEM_LIMIT = 10;
 const SHAPE_FILE_LIMIT = 20;
@@ -1966,7 +2084,7 @@ function shapeIdea(ideaArgs) {
     "Questions — answer from the repository (cite the file), ask the human the rest in one message with the option you would pick:",
     ...SHAPE_QUESTIONS.map((question, index) => `  ${index + 1}. ${question}`),
     "Then: write the behavior and verification; the human approves the declaration before it is added;",
-    "  npm run add-feature -- <id> <name> --behavior <text> --verification <text> [--depends a,b];",
+    "  npm run add-feature -- <id> <name> --behavior <text> --verification <text> [--depends a,b] [--readme \"<reason>\"];",
     "  record any architectural choice in DECISIONS.md; continue with npm run clarify -- <id> (the shape skill).",
   ];
   console.log(lines.join(EOL));
@@ -2190,9 +2308,17 @@ function readmeContractProblems(text, commands) {
 
 // The npm scripts and make targets this repository defines; null for a file it does not have.
 function commandNames() {
-  const scripts = existsSync("package.json") ? new Set(Object.keys(readJson("package.json").scripts ?? {})) : null;
-  const targets = existsSync("Makefile") ? new Set([...readText("Makefile").matchAll(/^([A-Za-z][\w-]*):/gm)].map((match) => match[1])) : null;
+  const scripts = existsSync("package.json") ? new Set(Object.keys(JSON.parse(readText("package.json").replace(/^\uFEFF/, "")).scripts ?? {})) : null;
+  const targets = existsSync("Makefile") ? new Set(makeTargets(readText("Makefile"))) : null;
   return { scripts, targets };
+}
+
+// The targets a Makefile's rules define, several to a rule included. NAME := value is a variable,
+// and a file a rule builds (out/app, main.o) is not a command.
+function makeTargets(makefile) {
+  return [...makefile.matchAll(/^([A-Za-z][^:=#$"'`\r\n]*?)\s*::?(?![:=])/gm)]
+    .flatMap((rule) => rule[1].split(/\s+/))
+    .filter((name) => /^[\w-]+$/.test(name));
 }
 
 // A document's code as single commands that run at the repository root. `cd web`, when the
@@ -2951,6 +3077,61 @@ function readmeFreshness(verifiedIds) {
   return { level: "warn", message: `cannot tell whether README.md changed after ${id} passed: commit ${evidence.commit} is not in this clone's history` };
 }
 
+// ---- A new command is documented (feat-082, D-085) --------------------------
+// Whatever a feature's "readme" reason says: a command nobody can find is not finished.
+// docs/HARNESS.md lists every command by itself, so being there says nothing about its use.
+
+const DOCUMENT_FILE = /\.(?:mdx?|markdown|txt|rst|adoc|html?)$/i;
+
+// Whether a document names a command: `npm run x` anywhere, `make x` or `yarn x` as code, or its
+// name alone in backticks.
+function namesCommand({ lines, code }, name) {
+  const word = `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w:-]|\\.\\w)`;
+  const flags = "(?:\\s+-\\S+)*";
+  const run = new RegExp(`\\b(?:npm|pnpm|yarn|bun)${flags}\\s+run(?:-script)?${flags}\\s+${word}`);
+  const short = new RegExp(`(?:^|[^\\w-])(?:(?:npm|pnpm|yarn|bun)${flags}|make(?:\\s+[^\\s&|;]+)*?)\\s+${word}`);
+  return run.test(lines.join("\n")) || code.some(([, snippet, fence]) => short.test(snippet) || (fence === undefined && snippet.trim() === name));
+}
+
+function checkNewCommands(sessions, check) {
+  console.log("");
+  console.log("--- New Commands ---");
+  const previous = sessions.at(-2);
+  const { commit, unknown } = factsBoundary(previous);
+  if (!commit) {
+    console.log(`  [WARN] New commands not checked: ${unknown ?? "this is the first session note"}`);
+    return;
+  }
+  // A file the commit does not have defined no command then.
+  const then = (file) => gitCapture(["show", `${commit}:./${file}`]) ?? "";
+  let scriptsThen;
+  try {
+    scriptsThen = Object.keys(JSON.parse(then("package.json").replace(/^\uFEFF/, "") || "{}").scripts ?? {});
+  } catch {
+    console.log(`  [WARN] New commands not checked: package.json was not valid JSON in ${notePath(previous)}'s commit`);
+    return;
+  }
+  const { scripts, targets } = commandNames();
+  const added = (now, before) => [...(now ?? [])].filter((name) => !before.includes(name));
+  const commands = [
+    ...added(scripts, scriptsThen).map((name) => ({ name, command: `npm run ${name}` })),
+    ...added(targets, makeTargets(then("Makefile"))).map((name) => ({ name, command: `make ${name}` })),
+  ];
+  if (commands.length === 0) {
+    check(true, `No npm script or Make target is new since ${notePath(previous)}`);
+    return;
+  }
+  const documents = [...new Set(["README.md", ...gitLines("ls-files", "--cached", "--others", "--exclude-standard", "--", "docs")])]
+    .filter((file) => DOCUMENT_FILE.test(file) && file !== "docs/HARNESS.md" && existsSync(file))
+    .map((file) => scanMarkdown(withoutQualityBlock(readText(file))));
+  const missing = commands.filter(({ name }) => !documents.some((document) => namesCommand(document, name)));
+  check(
+    missing.length === 0,
+    `README.md or docs/ names each new command: ${[...new Set(commands.map(({ name }) => name))].sort().join(", ")}`,
+    `Neither README.md nor a document under docs/ names what was added since ${notePath(previous)}: ${missing.map(({ command }) => `\`${command}\``).join(", ")}. Say there what it does and when to use it; docs/HARNESS.md does not count, and a feature's "readme" reason does not cover a new command.`,
+  );
+}
+
 // ---- Opt-in pre-commit hook (feat-043, D-054) ------------------------------
 // A git hook works for every agent and human alike. It lives under scripts/ (CORE), so
 // create-harness copies it and harness-upgrade refreshes it. It runs only the fast static
@@ -3472,8 +3653,16 @@ function uncommittedCodePaths() {
     }
   }
   return [...new Set(paths.map((file) => (prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file)))]
-    .filter((file) => !isBookkeepingPath(file))
+    .filter((file) => !isBookkeepingPath(file) && !(file === QUALITY_FILE && onlyQualityBlockChanged()))
     .sort();
+}
+
+// The gate itself writes the block, so a document that differs from the last commit only there is
+// bookkeeping; what a person writes in it is not.
+function onlyQualityBlockChanged() {
+  const committed = gitCapture(["show", `HEAD:./${QUALITY_FILE}`]);
+  const written = (text) => withoutQualityBlock(text).replace(/\n$/, ""); // gitCapture drops the last line break
+  return committed !== null && existsSync(QUALITY_FILE) && written(committed) === written(readText(QUALITY_FILE));
 }
 
 function printPathList(paths, limit = 10) {
@@ -5066,28 +5255,30 @@ function cleanStateCheck() {
     console.log("  [WARN] Cannot verify feature state (feature_list.json missing)");
   }
 
-  // Rating what changed is a judgment call, so it can't be automated, but it can be checked:
-  // agents updated the quality document in one of five passing eval trials (feat-034, D-045).
-  // Only gate-verified features (bound evidence, feat-030 onwards) are checked.
+  // A document with the generated block lists its features by itself (feat-082, D-085). Without
+  // it, each gate-verified feature (bound evidence, feat-030 onwards) needs a line by hand:
+  // agents wrote one in one of five passing eval trials (feat-034, D-045).
   console.log("");
   console.log("--- Quality Document ---");
-  const qualityDoc = "docs/quality-document.md";
+  const quality = qualityDocument();
   const verified = existsSync("feature_list.json")
     ? loadFeaturesWithState().features
         .filter((feature) => getFeatureState(feature) === "passing" && parseEvidence(feature)?.bound === true)
         .map((feature) => feature.id)
     : [];
-  if (verified.length === 0) {
+  if (quality) {
+    check(quality.isCurrent, QUALITY_CURRENT, QUALITY_STALE);
+  } else if (verified.length === 0) {
     console.log("  [PASS] No gate-verified features to rate yet");
-  } else if (!existsSync(qualityDoc)) {
-    console.log(`  [WARN] ${qualityDoc} is missing — cannot check the ratings for ${verified.join(", ")}`);
+  } else if (!existsSync(QUALITY_FILE)) {
+    console.log(`  [WARN] ${QUALITY_FILE} is missing — cannot check the ratings for ${verified.join(", ")}`);
   } else {
-    const text = readText(qualityDoc);
+    const text = readText(QUALITY_FILE);
     const unmentioned = verified.filter((id) => !new RegExp(`\\b${id}\\b`).test(text));
     check(
       unmentioned.length === 0,
-      `${qualityDoc} mentions every gate-verified feature (${verified.length})`,
-      `${qualityDoc} does not mention ${unmentioned.join(", ")}. Add a line for each (for example under Notes: what changed and which modules), rate those modules in the Modules table, and commit.`,
+      `${QUALITY_FILE} mentions every gate-verified feature (${verified.length})`,
+      `${QUALITY_FILE} does not mention ${unmentioned.join(", ")}. Add a line for each (for example under Notes: what changed and which modules), rate those modules in the Modules table, and commit.`,
     );
   }
 
@@ -5099,6 +5290,7 @@ function cleanStateCheck() {
   const readme = readmeFreshness(verified);
   if (readme.level === "warn") console.log(`  [WARN] ${readme.message}`);
   else check(readme.level === "pass", readme.message, readme.message);
+  checkNewCommands(existsSync("progress") ? progressSessions() : [], check);
 
   // Lint accepts a blank "Mistakes caught" so a fresh skeleton passes (feat-036); the end of
   // the session is where it must be filled in (feat-042, D-053).
@@ -5281,14 +5473,14 @@ function printHelp() {
   console.log("  backup-restore F=<backup-id|latest> [DIR=<dir>]  Put back the files an upgrade replaced");
   console.log("  report           Recent sessions, their results and skill usage (last 7 days)");
   console.log("  skill-usage [DAYS=<n>]  How many sessions used each skill, and which went unused (default 30 days)");
-  console.log("  sweep            Periodic cleanup: archive old session traces, prune leftovers and report drift from the manifest");
+  console.log("  sweep            Periodic cleanup: archive old session traces, prune leftovers, report drift from the manifest and how old the module ratings are");
   console.log("  harness-docs     Regenerate docs/HARNESS.md from the Makefile and package.json (npm only)");
   console.log("  help           Show this help");
   console.log("");
   console.log("npm arguments go after --:");
   console.log("  npm run verify-feature -- <id> [--skip-review] [--allow-dirty]    npm run activate -- <id> [--skip-clarify]");
   console.log("  npm run clarify -- <id> [--record <file>]    npm run review -- <id>    npm run lane-new | lane-land | lane-drop -- <id>");
-  console.log("  npm run add-feature -- <id> <name> [--behavior <text>] [--verification <text>] [--depends a,b] [--layer label=cmd]");
+  console.log("  npm run add-feature -- <id> <name> [--behavior <text>] [--verification <text>] [--depends a,b] [--layer label=cmd] [--readme <reason>]");
   console.log("  npm run shape -- \"<idea>\"    npm run skill -- <name>    npm run evidence-check -- --base <ref>");
   console.log("  npm run check -- --full    npm run e2e -- --full    npm run run-plan -- --max <n> [--budget-usd <x>]");
   console.log("  npm run report -- [--days <n>] [--json]    npm run skill-usage -- [--days <n>] [--json]    npm run sweep -- --older-than <days>");
@@ -5299,7 +5491,8 @@ function printHelp() {
   console.log("Without a make target or npm script, as node scripts/framework-check.mjs <command>:");
   console.log("  brief            Start-of-session summary: active feature, what can start, stale evidence, last session's risks and next step");
   console.log("  progress-new \"<title>\"  Start this session's note in progress/ (number, date, heading, sections; its facts too with singleNote)");
-  console.log("  progress-update  Regenerate the progress state and session index (and session-handoff.md with singleNote in the manifest)");
+  console.log("  progress-update  Regenerate the progress state and session index, the verified features where docs/quality-document.md has the marks, and session-handoff.md with singleNote");
+  console.log("  ratings-age      How many features passed since the module ratings last changed (npm run sweep prints it)");
   console.log("  progress-migrate  Move a single-file PROGRESS.md into progress/ and generate the dashboard");
   console.log("  selftest [--full]  Environment smoke test (./init.sh runs it); --full runs every harness self-test");
 }
@@ -5401,6 +5594,10 @@ switch (mode) {
   }
   case "progress-update": {
     updateProgress();
+    break;
+  }
+  case "ratings-age": {
+    console.log(ratingsAge());
     break;
   }
   case "progress-new": {

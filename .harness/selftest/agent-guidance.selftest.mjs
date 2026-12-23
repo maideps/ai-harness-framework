@@ -76,8 +76,65 @@ test("session-handoff skill: progress-update comes after every file it reads and
   const steps = skill.slice(skill.indexOf("## Workflow"), skill.indexOf("## Rules")).split(/\r?\n(?=\d+\. )/).slice(1);
   const stepOf = (words) => steps.findIndex((step) => step.includes(words));
   const update = stepOf("framework-check.mjs progress-update");
-  for (const words of ["progress-new", "Record decisions in `DECISIONS.md`", "Update `README.md`", "Update `docs/quality-document.md`", "npm run verify-feature"]) {
+  for (const words of ["progress-new", "Record decisions in `DECISIONS.md`", "Update `README.md`", "In `docs/quality-document.md`", "npm run verify-feature"]) {
     assert.ok(stepOf(words) >= 0 && stepOf(words) < update, words);
   }
   assert.ok(stepOf("Run `npm run clean-check`") > update);
+});
+
+// ---- feat-082 (D-085): closing a feature asks only for the documentation its change needs ----
+// An upgrade never rewrites a project's docs/ nor the templates it may customize, so those are
+// read only in the framework's own repository.
+const FRAMEWORK = JSON.parse(read(".harness/manifest.json")).frameworkRepository === true;
+const guides = (name) => [`templates/docs/${name}`, ...(FRAMEWORK ? [`docs/${name}`] : [])];
+
+test("a caught mistake becomes the nearest test; an architecture rule holds across the repository (feat-082)", () => {
+  for (const file of ["AGENTS.md", "skills/review/SKILL.md", "skills/session-handoff/SKILL.md", ...guides("USAGE.md")]) {
+    const text = read(file);
+    assert.match(text, /nearest test[^\n]*would have caught it/, file);
+    assert.match(text, /architecture rule[^\n]*holds across the repository/, file);
+    assert.doesNotMatch(text, /becomes a rule, a test/, file);
+  }
+});
+
+test("ratings and the rubric belong to periodic reviews in every shipped instruction (feat-082)", () => {
+  for (const file of ["AGENTS.md", "skills/session-handoff/SKILL.md", ...guides("USAGE.md"), ...guides("OBSERVABILITY.md")]) {
+    assert.match(read(file), /periodic review/, file);
+  }
+  for (const file of guides("OBSERVABILITY.md")) {
+    assert.match(read(file), /`npm run sweep` says how many features passed/, file);
+    assert.doesNotMatch(read(file), /Score each (?:completed )?sprint|After each sprint|before each feature/i, file);
+  }
+  // Only where the document has the generated list: without it a project keeps its earlier rule.
+  for (const file of ["AGENTS.md", "skills/feature-cycle/SKILL.md", "skills/session-handoff/SKILL.md", "skills/update-docs/SKILL.md", ...guides("USAGE.md")]) {
+    assert.match(read(file), /(?:where|with|has|lists)[^\n]*(?:list|itself)[^\n]*(?:rating|module ratings)[^\n]*periodic review/i, file);
+  }
+  assert.doesNotMatch(read("templates/quality-document.md"), /rate the modules it touched/i);
+});
+
+test("the shipped templates carry the marks and agree with AGENTS.md on the sprint contract (feat-082)", () => {
+  const quality = read("templates/quality-document.md");
+  assert.match(quality, /<!-- BEGIN GENERATED VERIFIED FEATURES -->\r?\n- No feature has passed the gate yet\.\r?\n<!-- END GENERATED VERIFIED FEATURES -->/);
+  assert.match(read("AGENTS.md"), /approved declaration and its recorded clarifications are its sprint contract/);
+  for (const file of guides("OBSERVABILITY.md")) {
+    assert.match(read(file), /approved declaration and its recorded clarifications are its sprint contract/, file);
+  }
+  if (!FRAMEWORK) return;
+  assert.doesNotMatch(read("templates/sprint-contract.md"), /Fill this out before starting a feature/);
+  assert.match(read("templates/sprint-contract.md"), /only when/i);
+  assert.match(read("templates/evaluator-rubric.md"), /periodic review/);
+  const checklist = read("templates/clean-state-checklist.md");
+  assert.match(checklist, /README\.md.*`"readme"`/);
+  assert.match(checklist, /new npm script or Make target/);
+  assert.doesNotMatch(checklist, /quality-document\.md` updated for modules touched/);
+  assert.match(checklist, /new files have appropriate file headers/, "only the ratings and the rubric stop being asked for");
+});
+
+test("the guides and skills say when README.md changes and that a new command is always documented (feat-082)", () => {
+  for (const file of ["AGENTS.md", "skills/feature-cycle/SKILL.md", "skills/session-handoff/SKILL.md", "skills/update-docs/SKILL.md", ...guides("USAGE.md")]) {
+    assert.match(read(file), /new (?:npm script|command)/, file);
+  }
+  for (const file of ["skills/shape/SKILL.md", "skills/clarify/SKILL.md", ...guides("USAGE.md")]) {
+    assert.match(read(file), /--readme|"readme"/, file);
+  }
 });

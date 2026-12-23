@@ -1,6 +1,6 @@
 # Sprint Contract
 
-Fill this out before starting a feature. It serves as your commitment for this sprint.
+A feature's approved declaration and its recorded clarifications are its sprint contract. Fill this out only when the work needs what they have no place for, such as risks or a commit plan.
 
 ---
 

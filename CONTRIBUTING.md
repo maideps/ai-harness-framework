@@ -41,7 +41,7 @@ Every behavior change is a feature in `feature_list.json`, and a feature can onl
 3. **Implement it with tests.** Write the acceptance test from the declared behavior first. The `testing` skill (`npm run skill -- testing`) says which layer a test belongs in.
 4. **Commit, then get a fresh review.** `npm run review -- <id>` prints a brief for a reviewer that did not write the change: a new agent session, a subagent or a person. The review goes in `.harness/reviews/<id>.md`, and each finding is marked fixed or accepted.
 5. **Pass the gate.** `npm run verify-feature -- <id>` runs every layer and records the evidence in `.harness/state/<id>.json`. Commit that file.
-6. **Write the session note.** `node scripts/framework-check.mjs progress-new "<title>"` starts it. Fill in every section, and update `README.md` and `docs/quality-document.md` as the [End of Session](AGENTS.md#end-of-session) list says.
+6. **Write the session note.** `node scripts/framework-check.mjs progress-new "<title>"` starts it. Fill in every section, and update `README.md` when users see the change, as the [End of Session](AGENTS.md#end-of-session) list says.
 7. **Open the pull request.** CI runs the full check, the adoption matrix and `npm run evidence-check`, which fails if the code changed after the commit its evidence names.
 
 If this loop is new to you, open a draft pull request with your code and tests and say which steps you didn't get to. The maintainer will help you finish it.

@@ -1393,3 +1393,26 @@ Real usage was not measured: comparing it needs paid sessions, which this featur
 - Negative: `progress-update` must run after the last edit to the note, and two lanes that close at once conflict in one more generated file, solved by the same command. The facts of a failed gate exist only in the clone where it ran, until they are in a note.
 - Negative: a new project gets two instructions that disagree. Its AGENTS.md says the declaration is the sprint contract; its docs/OBSERVABILITY.md, copied from a template this decision leaves alone, still says to fill one out before each feature. The feature that updates the templates must settle both this and the hand-written handoff.
 - To go back: remove the key and restore the file with `git restore --source=<commit> -- session-handoff.md`.
+
+### D-085: Closing a feature asks only for the documentation its change needs
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Context:** After D-084, closing a feature still took three hand-written texts besides its review: the note, `README.md` and `docs/quality-document.md`. The last closeout (feat-081) took 580 words in four files. The quality document got text in 26 of the 32 sessions from 101 on, a median of 86 words each time, while its module ratings changed in 3 of its 81 edits. The rubric scores of sessions 130 to 133 were identical. The `"readme"` reason of D-060 existed, but none of 81 features used it: no command offered it, and adding it after approval is a change to the declaration.
+**Decision:** A human approved this declaration, and that module ratings and the rubric stop being asked for in each feature.
+- `add-feature --readme "<reason>"` writes the existing `readme` key. `shape` and `clarify` ask whether a user sees the change, so the reason is approved with the rest of the declaration.
+- The reason never covers a new command. `clean-check` compares the npm scripts and Make targets with those in the commit that added the previous session note, and fails when README.md and the documents under `docs/` name none of them. `docs/HARNESS.md` does not count: it lists every command by itself. Nothing is exempt, neither npm hooks nor the commands `harness-upgrade` adds. When git cannot name that commit, it says the commands were not checked.
+- `docs/quality-document.md` can carry a list of the last ten verified features between two marks. `progress-update` renders it from `.harness/state/` and `.harness/reviews/`, tracked files only, so it is the same in every clone, and lint compares it. The marks turn it on; without them the hand-written line per feature of D-045 still applies. New projects get the marks from the template, and an upgrade never adds them. The list does not hide an unfilled template from the placeholder check, and does not count as uncommitted code for the gate.
+- With the marks, module ratings and the rubric belong to periodic reviews. `npm run sweep` says how many features passed since the ratings table (first column `Module`) last changed, from git history, or that it cannot tell. It never fails for it.
+- A caught mistake becomes the nearest test or lint check that would have caught it. An architecture rule is for a constraint that holds across the repository. This replaces the order of D-053, which put a rule first.
+- The templates new projects receive say the same, and that the approved declaration and its clarifications are the sprint contract, which settles the first of the two contradictions D-084 left open. The hand-written handoff of new projects stays: giving them `singleNote` needs its own approval.
+**Alternatives considered:**
+- Generate the list without marks, or add them on upgrade: rejected, because it would write into a document each project owns.
+- Drop the quality document: rejected, because removing a file the contract names is a human's decision, and its ratings are still useful when someone reviews them.
+- Exempt the commands an upgrade adds: rejected here, because the approved behavior names every new npm script and Make target.
+- Fail when the ratings are old: rejected, because how often to rate is a judgment, and a gate would bring back ratings filled in out of habit.
+**Consequences:**
+- Positive: an internal change is closed with a note and a review, and one users see adds the README. Replayed over 89 sessions of this repository, the command check finds 35 new scripts and targets in 16 sessions, all documented, and no false alert.
+- Negative: ratings can grow old, as they already did; sweep makes it visible and nothing blocks on it. A new option of an existing command is not detected. The narrated summary of each feature is only in its note, its review and this log.
+- Negative: an adopted project whose usage guide is an old copy must document, once, the commands a later `harness-upgrade` adds. In a simulated project that was five commands; one with the current guide got no alert.
+- To go back: delete the marks and what is between them. Nothing needs migrating.

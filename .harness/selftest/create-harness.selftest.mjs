@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 
 import { adopt, copyCore, EXECUTABLE_FILES, HARNESS_ROOT, placeTemplates } from "../../scripts/create-harness.mjs";
+import { generateHarnessDocs } from "../../scripts/harness-docs.mjs";
+import { commitAll, git, run, verifyReviewed, write } from "./framework-check-helpers.mjs";
 
 function fixture(name) {
   return mkdtempSync(path.join(os.tmpdir(), `cw-create-harness-${name}-`));
@@ -597,4 +599,51 @@ test("EXECUTABLE_FILES is exactly the set of files the framework repository trac
   }
   const executable = listed.stdout.split("\n").filter((line) => line.startsWith("100755 ")).map((line) => line.split("\t")[1]);
   assert.deepEqual([...executable].sort(), [...EXECUTABLE_FILES].sort());
+});
+
+// feat-082 (D-085): with the shipped templates, a new project's first feature closes without a
+// line written by hand in docs/quality-document.md.
+test("adopt: a new project closes its first feature with the shipped templates (feat-082)", () => {
+  const root = fixture("first-feature");
+  const read = (rel) => readFileSync(path.join(root, rel), "utf8");
+  const ok = (result) => (assert.equal(result.exit, 0, result.output), result);
+  try {
+    adopt(root, { skipExisting: true });
+    write(root, "README.md", "# Greeter\n\nIt greets.\n\n## Quick Start\n\n`npm run check`\n\n## Usage\n\nSee [the commands](docs/HARNESS.md).\n\n## License\n\nMIT\n");
+    write(root, "docs/PRODUCT.md", "# Product\n\nIt greets.\n");
+    write(root, "docs/quality-document.md", read("docs/quality-document.md").replace(/^\| module-or-surface-name .*$/m, "| app/ | B | B | B | A | A |"));
+    write(root, "feature_list.json", `${JSON.stringify({ features: [{
+      id: "feat-001", name: "Greet", behavior: "The app says hi.", verification: "node --test checks the greeting.", dependencies: [],
+      layers: [{ label: "Static checks", cmd: "node scripts/framework-check.mjs lint", repair: "r" }, { label: "Tests", cmd: "node --test app/greet.test.cjs", repair: "r" }],
+    }] }, null, 2)}\n`);
+    generateHarnessDocs(root);
+    git(root, "init", "-q", "-b", "main");
+    git(root, "config", "user.email", "test@example.com");
+    git(root, "config", "user.name", "Test");
+    ok(run(root, "progress-update"));
+    commitAll(root, "adopt the harness");
+    const quality = read("docs/quality-document.md");
+
+    ok(run(root, "activate", ["feat-001", "--skip-clarify"]));
+    write(root, "app/greet.cjs", "module.exports = () => 'hi';\n");
+    write(root, "app/greet.test.cjs", "require('node:test')('greets', () => require('node:assert').equal(require('./greet.cjs')(), 'hi'));\n");
+    const manifest = JSON.parse(read(".harness/manifest.json"));
+    write(root, ".harness/manifest.json", `${JSON.stringify({ ...manifest, productRoots: ["app/"] }, null, 2)}\n`);
+    write(root, "README.md", read("README.md").replace("It greets.", "It greets with hi."));
+    commitAll(root, "feat: greet with hi");
+    ok(verifyReviewed(root, ["feat-001"]));
+    ok(run(root, "progress-new", ["Greet"]));
+    const note = `progress/${readdirSync(path.join(root, "progress")).find((name) => /^001-/.test(name))}`;
+    write(root, note, read(note).replace(/^- Mistakes caught:.*$/m, "- Mistakes caught: none"));
+    ok(run(root, "progress-update"));
+    commitAll(root, "close feat-001");
+
+    const closed = ok(run(root, "clean-state-check")).output;
+    assert.match(closed, /\[PASS\] docs\/quality-document\.md lists the features that passed the gate/);
+    const block = /(<!-- BEGIN GENERATED VERIFIED FEATURES -->\r?\n)[\s\S]*?(<!-- END GENERATED VERIFIED FEATURES -->)/;
+    assert.match(read("docs/quality-document.md").match(block)[0], /- feat-001 — Greet: PASS at \w+ .*; Tests PASS; review by subagent/);
+    assert.equal(read("docs/quality-document.md").replace(block, "$1$2"), quality.replace(block, "$1$2"), "nothing around the block was written");
+  } finally {
+    cleanup(root);
+  }
 });

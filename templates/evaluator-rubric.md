@@ -1,6 +1,6 @@
 # Evaluator Rubric
 
-Score each completed sprint against these dimensions. Every dimension must reach B or above.
+Score the work finished since the last periodic review against these dimensions. Every dimension should reach B or above; one below is work to plan.
 
 ---
 

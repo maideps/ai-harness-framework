@@ -8,7 +8,7 @@ The README is the first thing a person or an agent reads about the app. It must 
 
 ## When to Use
 
-- After a feature passes the gate (`npm run clean-check` fails until README.md changes after the latest verified feature)
+- After a feature passes the gate (`npm run clean-check` fails until README.md changes after the latest verified feature, unless it declares a `"readme"` reason)
 - When `npm run lint` reports a README contract problem
 - When adopting the harness, to replace the template's placeholders with the app's own description
 - In review, before a change that alters what users can do is merged
