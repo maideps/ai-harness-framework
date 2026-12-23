@@ -353,7 +353,7 @@ function noteText(text, label) {
   if (start === -1) return null;
   const below = lines.slice(start + 1);
   const end = below.findIndex((line) => /^\S/.test(line));
-  const nested = (end === -1 ? below : below.slice(0, end)).filter((line) => line.trim()).map((line) => line.trimEnd());
+  const nested = (end === -1 ? below : below.slice(0, end)).map((line) => line.trimEnd()).filter((line) => !/^\s*[-*+]?$/.test(line));
   const indent = Math.min(...nested.map((line) => line.search(/\S/)));
   return { inline: lines[start].slice(label.length + 3).trim(), nested: nested.map((line) => line.slice(indent)) };
 }
@@ -591,12 +591,12 @@ function failedAttemptPath(featureId) {
   return `.harness/logs/${featureId}/last-failure.json`;
 }
 
-function recordFailedAttempt(featureId, refusal, layers) {
+function recordFailedAttempt(featureId, { refusal, layers, review }) {
   const reason = refusal ?? (layers.some((layer) => layer.result === "FAIL") ? undefined : "a check outside the layers failed");
   const commit = gitCapture(["rev-parse", "--short", "HEAD"]);
   try {
     verificationLogDir(featureId);
-    writeFileSync(failedAttemptPath(featureId), `${JSON.stringify({ feature: featureId, timestamp: new Date().toISOString(), commit, reason, layers }, null, 2)}${EOL}`, "utf8");
+    writeFileSync(failedAttemptPath(featureId), `${JSON.stringify({ feature: featureId, timestamp: new Date().toISOString(), commit, reason, layers, review }, null, 2)}${EOL}`, "utf8");
   } catch (error) {
     console.error(`WARN: could not record the failed attempt in ${failedAttemptPath(featureId)}: ${error.message}`);
   }
@@ -654,9 +654,11 @@ function sessionFacts(previous, skillsUsed) {
     const state = getFeatureState(feature) ?? "planned";
     return state === "active" || touched.has(feature.id) || (commit === null && state !== "planned");
   });
+  const names = listed(worked.map((feature) => `${feature.id} — ${feature.name} (${getFeatureState(feature)})`), "; ");
   const facts = [
-    `- Features: ${listed(worked.map((feature) => `${feature.id} — ${feature.name} (${getFeatureState(feature)})`), "; ") || "none"}`,
-    `- Last gate attempt: ${lastGateAttempt(worked)}`,
+    `- Features: ${unknown ? `${names || "none active"}; the rest unknown (${unknown})` : names || "none"}`,
+    // Without a boundary the newest attempt may be from an earlier session; its date says so.
+    `- Last gate attempt: ${lastGateAttempt(unknown ? features : worked)}`,
   ];
   if (unknown) {
     facts.push(`- Commits: unknown (${unknown})`, `- Files changed: unknown (${unknown})`);
@@ -679,6 +681,16 @@ function sessionFacts(previous, skillsUsed) {
   return [...facts, `- Skills used: ${skillsUsed}`];
 }
 
+// Whether a commit already holds a note. While a conflict is being resolved the note coming in is
+// in the other side's commit, not in HEAD. Two lanes that close at once take the same number, so
+// a committed note may also be there under another number: same date, title and facts.
+function noteIsCommitted(session, facts) {
+  const file = notePath(session);
+  const lines = [session.heading.slice(session.heading.indexOf(" — ")), ...facts].flatMap((line) => ["-e", line]);
+  return ["HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"].some((ref) =>
+    gitCapture(["cat-file", "-e", `${ref}:./${file}`]) !== null || gitCapture(["grep", "-l", "-F", "--all-match", ...lines, ref, "--", "progress"]) !== null);
+}
+
 // The latest note's facts, brought up to date while the note is not committed; a committed note
 // is history. Skills named by hand stay: the log only knows the ones loaded by command.
 function refreshOpenNote(sessions) {
@@ -687,7 +699,7 @@ function refreshOpenNote(sessions) {
   const file = notePath(latest);
   const text = readText(file);
   const parts = splitFacts(text, file);
-  if (!parts || gitCapture(["cat-file", "-e", `HEAD:./${file}`]) !== null) return;
+  if (!parts || noteIsCommitted(latest, parts.facts)) return;
   const skills = [...new Set([...(skillsUsedIn(parts.facts.join("\n")) ?? []), ...skillsLoadedForNote(file)])];
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const facts = sessionFacts(sessions.at(-2), skills.join(", ") || "none").join(eol);
@@ -792,7 +804,8 @@ function handoffOlderThan(session) {
 }
 
 // clean-check, with singleNote: the latest note answers its fields, and some note names the last
-// feature that passed the gate. A session that wrote no note used to go unnoticed.
+// feature that passed the gate. A session that wrote no note is caught only when no earlier note
+// names its feature, as one that left it active or as the next step does (D-084).
 function checkSingleNote(sessions, check) {
   console.log("");
   console.log("--- Session Note ---");
@@ -3984,8 +3997,9 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
   // A failure changes no state; whatever ended the attempt, it stays in the local log for the
   // session note (feat-081).
   let refusal;
+  let review;
   process.once("exit", (code) => {
-    if (code !== 0) recordFailedAttempt(featureId, refusal, layerResults);
+    if (code !== 0) recordFailedAttempt(featureId, { refusal, layers: layerResults, review });
   });
   const giveUp = (reason) => {
     refusal = reason;
@@ -4031,6 +4045,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     console.log(`A person may pass the gate without one: verify-feature ${featureId} --skip-review (recorded as review: skipped).`);
     giveUp(reviewProblem[0]);
   }
+  review = skipReview ? "skipped" : { file: reviewPath(featureId), reviewer: checkedReview.reviewer };
 
   // Evidence names a commit, so the commit must hold the code that passed (feat-030, D-041).
   const uncommittedBefore = uncommittedCodePaths();
@@ -4201,7 +4216,7 @@ function verifyFeature(featureId, { allowDirty = false, skipReview = false } = {
     bound,
     checksHash: featureChecksHash(feature),
     layers: layerResults,
-    review: skipReview ? "skipped" : { file: reviewPath(featureId), reviewer: checkedReview.reviewer },
+    review,
   });
   if (skipReview) console.log("Note: no fresh-context review — evidence records review: skipped (--skip-review), and the session brief shows it");
   recordFeaturePass(featureId, evidence);

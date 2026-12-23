@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { write, run, cleanup, progressFixture, evidenceFeature, verifyReviewed, todayLocal, git, commitAll, fixture, NODE } from "./framework-check-helpers.mjs";
 
 // ---- feat-081 (D-084): one hand-written note per session, the handoff is generated ----
@@ -96,6 +97,13 @@ test("progress-new: says unknown instead of guessing when git has no commit for 
     assert.match(facts, /^- Features: feat-001 — One \(active\)/m);
     assert.match(facts, /^- Last gate attempt: none recorded/m);
 
+    // A gate that passed is a fact even when git cannot say where the session started.
+    setState(root, "feat-001", "passing", passed("abc1234"));
+    ok(run(root, "progress-update"));
+    const later = read(root, noteFile("003"));
+    assert.match(later, /^- Features: none active; the rest unknown \(git has no commit for progress\/002-.*\)$/m);
+    assert.match(later, /^- Last gate attempt: feat-001 PASS at abc1234 /m);
+
     const long = repo([evidenceFeature({ state: "active" })]);
     try {
       for (let i = 0; i < 22; i += 1) write(long, `app/part${String(i).padStart(2, "0")}.mjs`, "1\n");
@@ -148,6 +156,13 @@ test("progress-update: refreshes the facts until the note is committed, never th
     assert.equal(read(root, file), closed, "a committed note keeps its facts");
     assert.match(read(root, HANDOFF), /Active: feat-002 — Two/, "the handoff follows the state");
     ok(run(root, "lint:progress-log"));
+
+    // Renumbered, because another session closed with the same number.
+    rmSync(path.join(root, file));
+    write(root, "progress/002-2026-10-02.md", "### Session 002 — 2026-10-02 — Other lane\n\n- Goal: g\n");
+    write(root, noteFile("003"), closed.replace("Session 002", "Session 003"));
+    ok(run(root, "progress-update"));
+    assert.equal(read(root, noteFile("003")), closed.replace("Session 002", "Session 003"), "a new number does not reopen it");
   } finally {
     cleanup(root);
   }
@@ -220,6 +235,37 @@ test("lint: a generated handoff still matches in a shallow clone and after a mer
   }
 });
 
+test("progress-update: resolves a conflict between two closed sessions without touching the note that comes in (feat-081)", () => {
+  const conflicts = [["merge", "-q", "--no-ff", "-m", "Merge feat/x", "feat/x"], ["cherry-pick", "feat/x"], ["rebase", "main", "feat/x"]];
+  for (const command of conflicts) {
+    const { root } = builtSession();
+    try {
+      commitAll(root, "state");
+      git(root, "checkout", "-q", "-b", "feat/x");
+      write(root, "app/x.mjs", "1\n");
+      write(root, "progress/003-2026-12-22.md", "### Session 003 — 2026-12-22 — X\n\n<!-- BEGIN GENERATED SESSION FACTS -->\n- Features: feat-009 — X (passing)\n- Commits (1): abc1234 feat: x\n<!-- END GENERATED SESSION FACTS -->\n\n- Next best step: from x\n");
+      write(root, "progress/002-2026-12-22.md", "### Session 002 — 2026-12-22 — Shared\n\n- Goal: g\n");
+      ok(run(root, "progress-update"));
+      commitAll(root, "close x");
+      const note = read(root, "progress/003-2026-12-22.md");
+      git(root, "checkout", "-q", "main");
+      write(root, "progress/002-2026-12-22.md", "### Session 002 — 2026-12-22 — Shared\n\n- Goal: g\n");
+      write(root, "app/y.mjs", "1\n");
+      ok(run(root, "progress-update"));
+      commitAll(root, "close y");
+      const result = spawnSync("git", command, { cwd: root, encoding: "utf8" });
+      assert.notEqual(result.status, 0, `${command[0]} was expected to conflict`);
+      assert.match(git(root, "diff", "--name-only", "--diff-filter=U"), /session-handoff\.md/, command[0]);
+      ok(run(root, "progress-update"));
+      assert.equal(read(root, "progress/003-2026-12-22.md"), note, `${command[0]}: the note is history already`);
+      assert.match(read(root, HANDOFF), /- from x\n/);
+      ok(run(root, "lint:progress-log"));
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
 test("clean-check: fails for each blank field and for a verified feature no note names (feat-081)", () => {
   const { root, code } = builtSession();
   const env = { DEBUG_SCAN_PATHS: "" };
@@ -244,6 +290,10 @@ test("clean-check: fails for each blank field and for a verified feature no note
     }
     fill(root, file, { ...FILLED, "Next best step": " none" });
     assert.match(line(run(root, "clean-state-check", [], env), "Next best step"), /\[FAIL\]/, "none is not a next step");
+    for (const bullet of ["\n  - ", "\n  -", "\n  *\n    - "]) {
+      fill(root, file, { ...FILLED, "Next best step": bullet });
+      assert.match(line(run(root, "clean-state-check", [], env), "Next best step"), /\[FAIL\]/, "an empty nested bullet");
+    }
     fill(root, file, { ...FILLED, "Next best step": "\n  - nested step" });
     assert.match(line(run(root, "clean-state-check", [], env), "fills in"), /\[PASS\]/);
     write(root, file, read(root, file).replace(/^- Decisions not in DECISIONS\.md:.*\n/m, ""));
@@ -361,7 +411,7 @@ test("verify-feature: a failed or refused attempt stays in the local log and cha
     assert.equal(read(root, ".harness/state/feat-001.json"), state);
     assert.doesNotMatch(git(root, "status", "--porcelain", "--untracked-files=all"), /logs/, "the log is never committed");
     ok(run(root, "progress-new", ["Red"]));
-    assert.match(read(root, noteFile("002")), new RegExp(`^- Last gate attempt: feat-001 FAIL at ${commit} \\(.*\\) — Layer 1: Static checks PASS; Layer 2: Runtime tests FAIL`, "m"));
+    assert.match(read(root, noteFile("002")), new RegExp(`^- Last gate attempt: feat-001 FAIL at ${commit} \\(.*\\) — Layer 1: Static checks PASS; Layer 2: Runtime tests FAIL; review by subagent$`, "m"));
 
     write(root, "app/greet.test.mjs", "import { test } from 'node:test';\ntest('greets', () => {});\n");
     git(root, "add", "app/greet.test.mjs");

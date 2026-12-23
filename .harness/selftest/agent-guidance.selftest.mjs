@@ -68,3 +68,16 @@ test("adoption guide puts project-specific agent rules in docs/STANDARDS.md", ()
     assert.match(usage, /templates\/docs\/STANDARDS\.md \| docs\/STANDARDS\.md/);
   }
 });
+
+// feat-081: progress-update copies the decisions, commits and files into the note, so it has to
+// come after everything it reads. Its review followed the steps in order and lost a decision.
+test("session-handoff skill: progress-update comes after every file it reads and before clean-check", () => {
+  const skill = read("skills/session-handoff/SKILL.md");
+  const steps = skill.slice(skill.indexOf("## Workflow"), skill.indexOf("## Rules")).split(/\r?\n(?=\d+\. )/).slice(1);
+  const stepOf = (words) => steps.findIndex((step) => step.includes(words));
+  const update = stepOf("framework-check.mjs progress-update");
+  for (const words of ["progress-new", "Record decisions in `DECISIONS.md`", "Update `README.md`", "Update `docs/quality-document.md`", "npm run verify-feature"]) {
+    assert.ok(stepOf(words) >= 0 && stepOf(words) < update, words);
+  }
+  assert.ok(stepOf("Run `npm run clean-check`") > update);
+});
