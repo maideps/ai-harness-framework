@@ -10,6 +10,7 @@
   "featureIdPattern": "^feat-\\d{3}$",
   "frameworkRepository": true,
   "startupTokenBudget": 6000,
+  "singleNote": true,
   "core": [
     "AGENTS.md",
     "CLAUDE.md",

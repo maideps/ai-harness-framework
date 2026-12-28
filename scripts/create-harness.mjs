@@ -156,9 +156,10 @@ function instantiatePackageJson(root, { wasFreshlyCreated }) {
 // product-owned files (publish.yml, repo-completion-plan.md), which an adopter does not
 // have. A fresh adopter starts with none and declares its own (feat-027). It also loses
 // frameworkRepository, which makes the test and e2e layers test the harness itself on every
-// check (feat-029), and startupTokenBudget, which was measured on the framework's own
-// startup files; an adopter sets its own from npm run context-cost (feat-069). Same rule as
-// package.json: only a manifest this adopt() run just created is touched.
+// check (feat-029), startupTokenBudget, which was measured on the framework's own
+// startup files; an adopter sets its own from npm run context-cost (feat-069), and singleNote,
+// whose templates are not written yet (feat-081). Same rule as package.json: only a manifest
+// this adopt() run just created is touched.
 function instantiateManifest(root, { wasFreshlyCreated }) {
   if (!wasFreshlyCreated) return;
   const manifestPath = path.join(root, ".harness", "manifest.json");
@@ -166,6 +167,7 @@ function instantiateManifest(root, { wasFreshlyCreated }) {
   manifest.productRoots = ["tests/"];
   delete manifest.frameworkRepository;
   delete manifest.startupTokenBudget;
+  delete manifest.singleNote;
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 

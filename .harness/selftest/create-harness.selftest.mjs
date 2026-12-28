@@ -78,6 +78,8 @@ test("adopt: a brand-new target starts with tests/ product-owned and the framewo
     delete expected.frameworkRepository;
     // feat-069: the startup token budget was measured on the framework's files, not the adopter's.
     delete expected.startupTokenBudget;
+    // feat-081: closing with one note is on trial in the framework only.
+    delete expected.singleNote;
     assert.deepEqual({ ...manifest, productRoots: frameworkManifest.productRoots }, expected);
   } finally {
     cleanup(root);
@@ -95,6 +97,8 @@ test("adopt: a brand-new target's manifest does not mark it as the framework rep
     assert.ok(!("frameworkRepository" in manifest), JSON.stringify(manifest.frameworkRepository));
     // feat-069: nor does it inherit the framework's startupTokenBudget; an adopter sets its own.
     assert.ok(!("startupTokenBudget" in manifest), JSON.stringify(manifest.startupTokenBudget));
+    // feat-081: nor singleNote; its session-handoff.md starts as a template to fill in.
+    assert.ok(!("singleNote" in manifest), JSON.stringify(manifest.singleNote));
   } finally {
     cleanup(root);
   }

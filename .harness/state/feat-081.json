@@ -1,0 +1,46 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-23T00:28:58.016Z\",\"commit\":\"a08f7ae\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":1170,\"log\":\".harness/logs/feat-081/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":196696,\"log\":\".harness/logs/feat-081/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":559135,\"log\":\".harness/logs/feat-081/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-081.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "Which terms does the behavior use without defining them?",
+      "answer": "A hand-written handoff is a session-handoff.md without the generated mark that progress-update writes near its top. Git holds it when HEAD has the file and it has no uncommitted change. The note is committed once HEAD has its file. The last gate attempt is the newer of the feature's evidence and the failure verify-feature left in its log folder.",
+      "source": "human"
+    },
+    {
+      "question": "What does 'since the previous note' mean, and what if there is none?",
+      "answer": "Since the commit that added the previous note's file, the same boundary Skills used has. The first note covers the whole history. When Git has no commit for the previous note (it is not committed yet, a shallow clone, no repository), the facts say unknown and never guess. Long lists show their count, the first entries and how many more there are.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Which files is session-handoff.md generated from, so lint gives the same answer everywhere?",
+      "answer": "feature_list.json, .harness/state/ and the note with the highest number, all tracked. Git data is written into the note's facts once, so lint needs no history and agrees in a shallow clone, in CI and after a merge. PROGRESS.md already works this way. The live branch and uncommitted changes stay in the brief.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "When is a field blank, and is none an answer?",
+      "answer": "A field is blank when nothing follows its label, on its line or in nested bullets. none is an answer for mistakes, decisions and risks, not for the next step. A note with the facts block needs all four fields. A latest note in an earlier format is judged on the ones it has, so turning the setting on does not ask to edit it. Lint still accepts blank fields, as it does for a new skeleton (D-053).",
+      "source": "human"
+    },
+    {
+      "question": "How is a hand-written handoff judged older than the latest note?",
+      "answer": "By Git order: its last commit comes before the commit that added the note, or the note is not committed yet. Dates decide only when neither commit comes after the other. Comparing dates alone is why the brief missed sessions 100, 112, 114 and 115.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What happens on each error case, and what is left unchanged?",
+      "answer": "progress-new and progress-update stop before writing anything when they would replace a handoff Git does not hold, and name the file and what to do. A note with broken facts marks fails and is not edited. A setting that is not true or false fails. A failed or refused verify-feature writes only its local log, never feature state. A lifecycle command that cannot refresh prints the existing warning.",
+      "source": "human"
+    },
+    {
+      "question": "Which files change and which stay untouched?",
+      "answer": "scripts/framework-check.mjs, scripts/create-harness.mjs (a new project does not inherit the setting), .harness/manifest.json, self-tests, the session-handoff skill, AGENTS.md, docs/USAGE.md, docs/OBSERVABILITY.md, docs/ARCHITECTURE.md, README.md, DECISIONS.md and session-handoff.md. Everything under templates/, harness-upgrade, earlier notes, evidence and declarations stay as they are. The templates need their own approved feature.",
+      "source": "human"
+    },
+    {
+      "question": "Is every sentence of the behavior checked by something the verification names?",
+      "answer": "Yes, except that the closing with one note and its measurement can only happen after the gate, so they are reported in the session note and not in the evidence. The sentence about the sprint contract changes guidance: lint checks that AGENTS.md's references exist, the manifest check that the template is still there, and the review judges the wording.",
+      "source": "human"
+    }
+  ]
+}

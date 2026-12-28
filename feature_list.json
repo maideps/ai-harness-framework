@@ -2113,6 +2113,38 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-081",
+      "name": "One hand-written note per session; the handoff is generated",
+      "behavior": "With \"singleNote\": true in .harness/manifest.json, a session is closed with one hand-written note. progress-new fills in what the repository already knows: the features worked on, the last gate attempt (commit, result per layer, SKIPs, review), the commits, files and decisions since the previous note, and the skills loaded. It asks only for Mistakes caught, Decisions not in DECISIONS.md, Known risk and Next best step. progress-update refreshes those facts until the note is committed, never touches hand-written text, and writes session-handoff.md from the feature state and the note with the highest number. It refuses to replace a hand-written handoff that Git does not hold. Lint fails when session-handoff.md differs from its sources. clean-check fails while one of the four fields is blank, or when no note names the last feature the gate passed. verify-feature keeps the result of a failed attempt in its local log. The session brief shows risks and next steps written as nested bullets, and says to ignore a hand-written handoff older than the latest note, even from the same day. Without the setting, closing a session works as before; earlier notes and evidence are never rewritten, and new or upgraded projects do not get the setting. A feature's approved declaration and recorded clarifications are its sprint contract; templates/sprint-contract.md stays for adding risks or a commit plan.",
+      "verification": "Self-tests in temporary Git repositories, each failing before the change: the facts match the fixture's commits, files, decisions, evidence and review; they refresh until the note is committed and stay fixed when the next feature is activated; lint fails for an edited, outdated or unmarked session-handoff.md, and passes in a shallow clone and after a merge; clean-check fails for each blank field and for a verified feature no note names; an uncommitted hand-written handoff is never overwritten; without the setting, notes and handoffs in the earlier formats keep their bytes and today's results; an interrupted feature with a failed gate and a contradicting old handoff is recovered from the brief and session-handoff.md alone. npm run check -- --full and verify-feature pass. This feature is then closed with one note, and a fresh clone of that commit passes ./init.sh. Hand-written words and files are compared with the last ten closeouts and with phase 0, stored apart from its reference files.",
+      "dependencies": [
+        "feat-036",
+        "feat-037",
+        "feat-042",
+        "feat-060",
+        "feat-066",
+        "feat-080"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "required": true,
+          "repair": "Connect product tests in package.json or install the stack's test tool, then rerun npm run test."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }

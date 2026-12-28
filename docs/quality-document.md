@@ -108,6 +108,8 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 
 - 2026-12-22 (session 132, feat-080, D-083): AGENTS.md is a short contract, and lint checks its mandatory safeguards, its routes to commands and skills, and that what it names exists. Runner B (safeguards are matched by wording, so a rewrite must update its pattern), self-tests A (each safeguard removed in turn, broken and valid references, help against Makefile and package.json), AGENTS.md, guides, write-skill and README A. Passed its fresh-context review (10 findings, all fixed). Verified on 55cb320 with 86.54% coverage.
 
+- 2026-12-22 (session 133, feat-081, D-084): With `singleNote` in the manifest a session closes with one hand-written note; `progress-new` fills in its facts and `session-handoff.md` is generated and checked by lint. Runner B (the facts of a failed gate exist only in the clone where it ran, and clean-check misses a session without a note when an earlier one names its feature), self-tests A (conflicts by merge, cherry-pick and rebase, shallow clone, no git, both earlier formats), `create-harness` A, session-handoff skill and guides A, templates B (they still describe the handoff written by hand). Passed its fresh-context review (8 findings: 7 fixed, 1 accepted). Rubric: correctness B, completeness A, cleanliness B, continuity A. Verified on a08f7ae with 87.09% coverage.
+
 ---
 
 _Update this document at session close for modules touched in the session._
