@@ -282,27 +282,30 @@ function costParts(stdout) {
   return [...stdout.matchAll(/^ {2}(.+?) +(\d+) chars +(\d+) tokens$/gm)].map(([, label, chars, tokens]) => ({ label, chars: Number(chars), tokens: Number(tokens) }));
 }
 
-test("context-cost: prints AGENTS.md, the entry file, the brief, the latest note and the skills list, and a total equal to their sum (feat-069)", () => {
+test("context-cost: prints the six startup parts and a total equal to their sum (feat-069, feat-077)", () => {
   const root = contextCostFixture();
   try {
+    write(root, "docs/STANDARDS.md", "Standards\r\n");
     const result = run(root, "context-cost", [], NO_GIT(root));
     assert.equal(result.exit, 0, result.output);
     const parts = costParts(result.stdout);
     assert.deepEqual(parts.map((part) => part.label), [
       "AGENTS.md",
       "entry file (GEMINI.md)",
+      "docs/STANDARDS.md",
       "session brief (node scripts/framework-check.mjs brief)",
       "latest session note (progress/002-2026-10-02.md)",
       "skills list (2 skills)",
     ]);
     assert.deepEqual(parts[0], { label: "AGENTS.md", chars: 400, tokens: 100 }, "CRLF counts as LF");
     assert.deepEqual(parts[1], { label: "entry file (GEMINI.md)", chars: 22, tokens: 6 }, "the largest file naming AGENTS.md, rounded up");
+    assert.deepEqual(parts[2], { label: "docs/STANDARDS.md", chars: 10, tokens: 3 });
     const brief = run(root, "brief", [], NO_GIT(root));
-    assert.equal(parts[2].chars, brief.stdout.replace(/\r?\n$/, "").length, "the brief is measured as the brief mode prints it");
+    assert.equal(parts[3].chars, brief.stdout.replace(/\r?\n$/, "").length, "the brief is measured as the brief mode prints it");
     const note = "### Session 002 — 2026-10-02 — Session 002\n\n- Session notes.\n";
-    assert.equal(parts[3].chars, note.length);
+    assert.equal(parts[4].chars, note.length);
     const skills = "  alpha — Use alpha for a.\n  beta — Use beta for b.";
-    assert.equal(parts[4].chars, skills.length, "one line per skill, no header");
+    assert.equal(parts[5].chars, skills.length, "one line per skill, no header");
     for (const part of parts) assert.equal(part.tokens, Math.ceil(part.chars / 4), part.label);
     const total = Number(result.stdout.match(/^Total: (\d+) tokens$/m)[1]);
     assert.equal(total, parts.reduce((sum, part) => sum + part.tokens, 0));
@@ -318,7 +321,22 @@ test("context-cost: an entry file with AGENTS.md's own text and missing notes an
     write(root, "AGENTS.md", "Read AGENTS.md.\n");
     write(root, "CLAUDE.md", "Read AGENTS.md.\n");
     const parts = costParts(run(root, "context-cost", [], NO_GIT(root)).stdout);
-    assert.deepEqual(parts.filter((part) => part.tokens === 0).map((part) => part.label), ["entry file (none)", "latest session note (none)", "skills list (0 skills)"]);
+    assert.deepEqual(parts.filter((part) => part.tokens === 0).map((part) => part.label), ["entry file (none)", "docs/STANDARDS.md", "latest session note (none)", "skills list (0 skills)"]);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("lint: project standards alone can push startup over budget (feat-077)", () => {
+  const root = contextCostFixture();
+  try {
+    const total = Number(run(root, "context-cost", [], NO_GIT(root)).stdout.match(/^Total: (\d+) tokens$/m)[1]);
+    write(root, ".harness/manifest.json", JSON.stringify({ startupTokenBudget: total }));
+    assert.equal(run(root, "lint:context-cost", [], NO_GIT(root)).exit, 0);
+    write(root, "docs/STANDARDS.md", "x".repeat(801));
+    const result = run(root, "lint:context-cost", [], NO_GIT(root));
+    assert.equal(result.exit, 1, result.output);
+    assert.match(result.output, /over startupTokenBudget .*largest parts: docs\/STANDARDS\.md 201/);
   } finally {
     cleanup(root);
   }

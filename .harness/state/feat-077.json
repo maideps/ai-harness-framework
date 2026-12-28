@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-21T20:00:14.675Z\",\"commit\":\"8ef54af\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":2424,\"log\":\".harness/logs/feat-077/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":192600,\"log\":\".harness/logs/feat-077/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":545668,\"log\":\".harness/logs/feat-077/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-077.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "Which documents are unconditional?",
+      "answer": "Only docs/STANDARDS.md among project documents. Architecture, product and README each have separate triggers in the declaration.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How are sizes measured across platforms?",
+      "answer": "Use startupParts textOf and per-part rounding, so CRLF counts as LF and an absent or empty standards file contributes zero.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What if standards push the estimate over budget?",
+      "answer": "context-cost prints the estimate, lint fails over the existing cap and names the three largest parts. Neither changes the budget.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What changes and what stays intact?",
+      "answer": "Change startup guidance, the measured parts, both usage guides, README and tests. Preserve the documents and all verification layers and CI steps.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Does verification cover dropping the previous full reading list?",
+      "answer": "Yes. The declared agent-guidance test explicitly rejects a step requesting all four documents, in addition to asserting each trigger.",
+      "source": "feature_list.json"
+    }
+  ]
+}
