@@ -20,7 +20,7 @@ The agent that wrote a change shares its blind spots: it reads its own diff thro
 2. Run `npm run review -- <id>`. It prints the feature's declared behavior, verification, recorded clarifications, this skill's checklist, the diff, and where the review goes: `.harness/reviews/<id>.md`.
 3. Hand that output, and nothing else from your conversation, to a reviewer that did not write the change: start a new agent session, spawn a subagent with the brief as its whole prompt, or ask a person. Do not summarize the change for them or say what you think is right; the brief is the point.
 4. Settle every finding the reviewer wrote. Fix it and commit, then mark it `[fixed <commit>]`; or keep the code and mark it `[accepted: <reason>]`. Do not delete a finding. A fix that changes what done means is not a review fix: stop and ask for the feature's `behavior` to be edited.
-5. For each mistake the review found, make it impossible to repeat: a `forbid` rule in `.harness/arch-rules.json` when a pattern describes it, otherwise a test or a lint check. Record each one in the session note's "Mistakes caught".
+5. For each mistake the review found, add the nearest test or lint check that would have caught it. An architecture rule in `.harness/arch-rules.json` is for a constraint that holds across the repository, not for one mistake. Record each one in the session note's "Mistakes caught".
 6. Run `npm run verify-feature -- <id>`. It refuses while `.harness/reviews/<id>.md` is missing, malformed, or has an `[open]` finding, or a `[fixed]` commit that does not exist. Commit the review file with the state shard: it is bookkeeping, like the shard, so `evidence-check` accepts it after the evidence commit, and requires it on the pull request: a feature that passed with a review fails `evidence-check` while its review is not committed or has a finding open again.
 
 `--skip-review` on verify-feature exists for a person who decides a change does not need a review. It records `review: skipped` in the evidence, and the session brief shows it. An agent does not skip on its own.
@@ -60,4 +60,4 @@ The agent that wrote a change shares its blind spots: it reads its own diff thro
 - [ ] Checks run; PASS and SKIP reported separately; captures opened, video reported as not checked
 - [ ] Every finding has a file, a line and a reason; what was not verified is a finding too
 - [ ] Review written to `.harness/reviews/<id>.md`: `Reviewer:` line, `## Findings` with `[open]` items or `none`
-- [ ] Author: each finding marked `[fixed <commit>]` or `[accepted: <reason>]`, each mistake became a rule, test or lint check
+- [ ] Author: each finding marked `[fixed <commit>]` or `[accepted: <reason>]`, each mistake became a test, a lint check or a rule

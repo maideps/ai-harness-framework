@@ -1,0 +1,56 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-23T04:23:59.847Z\",\"commit\":\"e894eec\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":2033,\"log\":\".harness/logs/feat-082/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":247271,\"log\":\".harness/logs/feat-082/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":575125,\"log\":\".harness/logs/feat-082/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-082.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "Which session note is the previous one, and what is the comparison made against?",
+      "answer": "The note before the latest one, at the commit that added it: the same boundary the generated session facts already use (factsBoundary). A session that has not written its note yet is therefore compared with one note earlier, which covers more commands, never fewer.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What if there is no earlier note, or git cannot name its commit (no repository, shallow clone, note not committed)?",
+      "answer": "Nothing can be called added since a note that does not exist or cannot be located, so clean-check says it did not check and why, as the session facts already write unknown. It never reports that as documented.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "Are some new commands exempt: npm hooks such as prepare, or the ones harness-upgrade adds to an adopted project?",
+      "answer": "No. The behavior says an npm script or Make target added since the previous session note, without exceptions, and the only document it excludes is docs/HARNESS.md.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "What turns the new policy on, and where does it never appear by itself?",
+      "answer": "The marks of the generated block in docs/quality-document.md. Without them today's checks stay as they are, and an upgrade never adds them. The check for new commands does not depend on the marks.",
+      "source": "human"
+    },
+    {
+      "question": "What goes in the block, and where does it come from?",
+      "answer": "The last ten verified features, generated only from files git tracks (.harness/state/ and .harness/reviews/), like PROGRESS.md and session-handoff.md, so it is the same in a shallow clone and in CI. Coverage stays out, because it would change the format of the evidence.",
+      "source": "human"
+    },
+    {
+      "question": "What does the reason for not changing README.md look like in a declaration?",
+      "answer": "The readme key that already exists and that typecheck already validates as a non-empty reason (feat-051). add-feature writes it; a declaration without it is unchanged.",
+      "source": "scripts/framework-check.mjs"
+    },
+    {
+      "question": "What is the ratings table?",
+      "answer": "The table whose first column is Module, under Modules in docs/quality-document.md and in its template. A document without one cannot be counted, and sweep says so.",
+      "source": "docs/quality-document.md"
+    },
+    {
+      "question": "What stops being asked, and what stays required?",
+      "answer": "Module ratings and the evaluator rubric stop being asked for each feature and belong to periodic reviews. The independent review, verify-feature, the order of the layers, the session note, DECISIONS.md and README.md when a user sees the change all stay required.",
+      "source": "human"
+    },
+    {
+      "question": "Which files change, and which must stay untouched?",
+      "answer": "The runner, sweep, their self-tests, the closing, cycle, review, shape and clarify skills, AGENTS.md, the guides, README.md, DECISIONS.md and the adopter templates about quality, the closing checklist, usage, observability and the sprint contract. Earlier entries, ratings and evidence are not rewritten, and new projects do not get singleNote.",
+      "source": "human"
+    },
+    {
+      "question": "Is every sentence of the behavior checked, and can a test that only guards today's behavior fail before the change?",
+      "answer": "The sentences about guidance (a caught mistake becomes the nearest test, the templates and the sprint contract) are checked by self-tests that read the shipped text, as D-077 and D-083 already do. A guard for unchanged behavior cannot fail before the change on its own, so it is asserted in the same test as the new behavior it sits next to.",
+      "source": ".harness/selftest/agent-guidance.selftest.mjs"
+    }
+  ]
+}

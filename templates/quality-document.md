@@ -14,10 +14,16 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 - **Blockers:** none or short list
 - **Areas requiring attention:** short list
 
+## Verified Features
+
+<!-- BEGIN GENERATED VERIFIED FEATURES -->
+- No feature has passed the gate yet.
+<!-- END GENERATED VERIFIED FEATURES -->
+
 ## Notes
 
 -
 
 ---
 
-_Update this document at session close: name each feature that passed (for example `feat-002`) under Notes and rate the modules it touched. `npm run clean-check` fails until every gate-verified feature is mentioned._
+_The gate writes the list under Verified Features; do not edit it. Rate the modules in a periodic review: `npm run sweep` says how many features passed since the ratings last changed._

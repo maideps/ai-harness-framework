@@ -7,7 +7,9 @@
 //      session_end, dated by session_start) included.
 //   2. Prune orphans: leftover *.tmp files from interrupted atomic merges that
 //      are also older than the threshold, so a write in progress keeps its own.
-//   3. Report structural drift against the manifest (report-only — never
+//   3. Report how many features passed since the module ratings last changed,
+//      for whoever decides when to rate again (feat-082). Never a failure.
+//   4. Report structural drift against the manifest (report-only — never
 //      mutates): runs the runner's manifest mode and prints its verdict.
 //
 // Never touches instance state (feature list, docs, decisions); it only
@@ -66,12 +68,12 @@ export function sweep(tracesDir = TRACES_DIR, olderThanDays = 30) {
   return report;
 }
 
-function driftReport() {
+function runnerReport(mode) {
   const runner = path.join("scripts", "framework-check.mjs");
   if (!existsSync(runner)) {
     return { exit: 1, output: "scripts/framework-check.mjs is missing — not a harness-enabled repository" };
   }
-  const result = spawnSync(process.execPath, [runner, "manifest"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [runner, mode], { encoding: "utf8" });
   return { exit: result.error ? 1 : (result.status ?? 1), output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
 }
 
@@ -95,8 +97,12 @@ function main() {
   }
 
   console.log("");
+  console.log("=== Quality Ratings ===");
+  console.log(`  ${runnerReport("ratings-age").output}`);
+
+  console.log("");
   console.log("=== Structural Drift (manifest) ===");
-  const drift = driftReport();
+  const drift = runnerReport("manifest");
   console.log(`  ${drift.output || `[PASS] manifest valid — no drift (exit ${drift.exit})`}`);
   if (drift.exit !== 0) {
     console.log("");

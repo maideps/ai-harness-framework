@@ -40,8 +40,8 @@ Before writing code:
   <!-- enforced-by: verify-feature and npm run check (a failing layer stops the chain) -->
 - **MUST** add session notes under `progress/` and regenerate `PROGRESS.md` at session end
   <!-- enforced-by: lint:progress-log and clean-check; with singleNote, clean-check also needs a note that names the last verified feature; nothing else checks that this session wrote one -->
-- **MUST** update `README.md` after a feature passes, so it describes the app as it is now, not the harness. A feature with no visible change declares `"readme": "<reason>"` instead
-  <!-- enforced-by: clean-check; what the README says is not checked -->
+- **MUST** update `README.md` after a feature passes, so it describes the app as it is now, not the harness. A feature with no visible change declares `"readme": "<reason>"` instead; a new command is named there or under `docs/` either way
+  <!-- enforced-by: clean-check, new npm scripts and Make targets included; what the README says is not checked -->
 - **MUST** keep features completable in a single session; split the ones that are not
   <!-- enforced-by: none — how much fits in a session is a judgment -->
 - **MUST** clean up at every session end and sweep the whole system periodically (`npm run sweep`)
@@ -84,13 +84,13 @@ The brief prints `.harness/autonomy.json`, which says how far you go without ask
 ## Boundaries and Escalation
 
 - Architecture rules live in `.harness/arch-rules.json` and the repository's layout in `.harness/manifest.json` and `docs/ARCHITECTURE.md`; keep them accurate in the same commit as a layout change. Consult them and `DECISIONS.md` before an architecture decision
-- Every mistake caught in a session becomes a rule, a test or a lint check, named under the session note's "Mistakes caught"
+- Every mistake caught in a session becomes the nearest test or lint check that would have caught it, named under the session note's "Mistakes caught"; an architecture rule is for a constraint that holds across the repository
 - `.claude/settings.json` denies Claude Code reads of secret files; it is not a security boundary. Never add `allow` rules for sensitive actions to it. Other agents, sandboxing and MCP: `docs/TOOLS.md`
 - Requirement unclear: `docs/PRODUCT.md`, then ask. A test that contradicts the declared behavior is not unclear: the behavior wins. The same failure twice: record it in the session note and ask a human
-- A feature's approved declaration and its recorded clarifications are its sprint contract; add risks or a commit plan with `templates/sprint-contract.md` only when it needs them. Score it afterwards, B or above in every dimension: `docs/OBSERVABILITY.md`, which also covers session traces
+- A feature's approved declaration and its recorded clarifications are its sprint contract; add risks or a commit plan with `templates/sprint-contract.md` only when it needs them. Where `docs/quality-document.md` lists verified features itself, module ratings and the evaluator rubric belong to a periodic review, not to each feature: `docs/OBSERVABILITY.md`, which also covers session traces
 
 ## End of Session
 
-Follow the `session-handoff` skill: start the session note with `node scripts/framework-check.mjs progress-new "<title>"` and fill in every field it leaves blank, update `README.md` and `docs/quality-document.md` for each feature that passed, record risks, run `npm run clean-check` and commit, so the next session can run `./init.sh` immediately.
+Follow the `session-handoff` skill: start the session note with `node scripts/framework-check.mjs progress-new "<title>"` and fill in every field it leaves blank, update `README.md` for what users now see, name each feature that passed in `docs/quality-document.md` unless the document lists them itself, record risks, run `npm run clean-check` and commit, so the next session can run `./init.sh` immediately.
 
 **If running low on context**: stop, write a short note under `progress/`, regenerate `PROGRESS.md` with `node scripts/framework-check.mjs progress-update` and commit a clean checkpoint.

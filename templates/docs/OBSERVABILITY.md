@@ -2,12 +2,9 @@
 
 ## Sprint Contract
 
-Before starting each feature, fill out a sprint contract (`templates/sprint-contract.md`) that declares:
+A feature's approved declaration and its recorded clarifications are its sprint contract: what you intend to build (`behavior`), how you will verify it (`verification` and `layers`), and the answers to what the declaration leaves open. Do not write them again.
 
-- What you intend to build
-- How you'll verify it's correct
-- What success looks like
-- How long you expect it to take
+Fill out `templates/sprint-contract.md` only for what the declaration has no place for: risks, a plan of commits, or how long you expect it to take.
 
 ## Session Traces
 
@@ -26,11 +23,13 @@ Traces are stored in `.harness/traces/` as timestamped JSON records with:
 
 ## Evaluator Rubric
 
-After completing a sprint, score it against `templates/evaluator-rubric.md`. Every dimension must reach B or above before the feature is considered complete.
+`templates/evaluator-rubric.md` belongs to a periodic review, not to each feature: score the work finished since the last review. A dimension below B is work to plan. It does not reopen a feature the gate passed.
 
 ## Quality Document
 
-After a feature passes, name it in `docs/quality-document.md` and rate the modules it touched (A/B/C/D) per dimension: test coverage, type safety, documentation, architecture compliance, performance. `npm run clean-check` fails while any gate-verified feature is not mentioned.
+`docs/quality-document.md` lists the last ten features that passed the gate by itself, between two marks (see "What Closing a Feature Documents" in `docs/USAGE.md`). Without the marks, `npm run clean-check` fails while any gate-verified feature is not named in it.
+
+Rate its modules (A/B/C/D) per dimension in a periodic review: test coverage, type safety, documentation, architecture compliance, performance. `npm run sweep` says how many features passed since the ratings last changed.
 
 ## Verification Trail
 
@@ -60,4 +59,4 @@ What it cannot see: subjects edited by hand (a squash subject without `(#N)`, a 
 make sweep         # or: npm run sweep [-- --older-than N]
 ```
 
-The sweep (default threshold: 30 days) archives old session traces to `.harness/traces/archive/` (open records without a `session_end` too, dated by their start), prunes orphaned `.tmp` files from interrupted merges once they are also older than the threshold, and reports structural drift against the manifest (report-only). It never touches instance state — feature list, docs, and decisions are never modified by a sweep.
+The sweep (default threshold: 30 days) archives old session traces to `.harness/traces/archive/` (open records without a `session_end` too, dated by their start), prunes orphaned `.tmp` files from interrupted merges once they are also older than the threshold, says how many features passed since the module ratings last changed (or that it cannot tell), and reports structural drift against the manifest (report-only). It never touches instance state — feature list, docs, and decisions are never modified by a sweep.

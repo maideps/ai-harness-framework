@@ -1,6 +1,6 @@
 # Evaluator Rubric
 
-Score each completed sprint against these dimensions. Every dimension must reach B or above.
+Score the work finished since the last periodic review against these dimensions. Every dimension should reach B or above; one below is work to plan.
 
 ---
 
@@ -52,12 +52,12 @@ Score each completed sprint against these dimensions. Every dimension must reach
 
 ---
 
-## Sprint Scorecard
+## Review Scorecard
 
-| Sprint | Feature | Correctness | Completeness | Cleanliness | Continuity | Overall |
+| Review | Features covered | Correctness | Completeness | Cleanliness | Continuity | Overall |
 |---|---|---|---|---|---|---|
-| [date] | [feat-id] | [A-F] | [A-F] | [A-F] | [A-F] | [A-F] |
+| [date] | [first to last feature since the previous review] | [A-F] | [A-F] | [A-F] | [A-F] | [A-F] |
 
 ## Notes
 
-[Add sprint-specific evaluation notes here.]
+[Add notes on this review here.]

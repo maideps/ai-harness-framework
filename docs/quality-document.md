@@ -25,6 +25,21 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 - **Blockers:** none
 - **Areas requiring attention:** make is not installed on the primary dev machine (the npm path is the workaround and now the canonical surface).
 
+## Verified Features
+
+<!-- BEGIN GENERATED VERIFIED FEATURES -->
+- feat-082 — Documentation in proportion to the change: PASS at e894eec (2026-12-23T04:23:59.847Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 11 fixed, 1 accepted
+- feat-081 — One hand-written note per session; the handoff is generated: PASS at a08f7ae (2026-12-23T00:28:58.016Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 7 fixed, 1 accepted
+- feat-080 — Short AGENTS.md with details on demand: PASS at 55cb320 (2026-12-22T22:21:21.527Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 10 fixed, 0 accepted
+- feat-079 — Separate product tests from harness integrity: PASS at 563acca (2026-12-22T19:59:43.486Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 3 fixed, 0 accepted
+- feat-078 — Add missing harness commands without a full upgrade: PASS at 75382c7 (2026-12-22T14:45:39.833Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 2 fixed, 0 accepted
+- feat-077 — Read project docs when the task needs them: PASS at 8ef54af (2026-12-21T20:00:14.675Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: no findings
+- feat-076 — Fast, quiet session start with one reading list: PASS at f32ede2 (2026-12-16T03:13:14.802Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 5 fixed, 4 accepted
+- feat-075 — Faster verification gate: parallel framework-check self-tests, adoption matrix only for adoption changes: PASS at 2178e87 (2026-12-05T05:32:32.582Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 4 fixed, 3 accepted
+- feat-074 — Upgrades keep the adopter's classified files and add new commands; pr describes its own branch: PASS at f55d139 (2026-12-05T04:41:01.258Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 12 fixed, 2 accepted
+- feat-072 — Run the plan unattended, one fresh session per feature: PASS at c1f2937 (2026-12-03T21:16:28.977Z) — Layer 1: Static checks PASS; Layer 2: Runtime tests PASS (SKIP reported); Layer 3: System confirmation PASS (SKIP reported); review by subagent: 7 fixed, 2 accepted
+<!-- END GENERATED VERIFIED FEATURES -->
+
 ## Notes
 
 - The runner (`scripts/framework-check.mjs`) has black-box unit coverage for manifest validation, including the default product ownership of unlisted `docs/` files and precedence for explicit docs classifications, feature-state rules, architecture checks, lifecycle commands, and the generated progress dashboard/archive.
@@ -112,4 +127,4 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 
 ---
 
-_Update this document at session close for modules touched in the session._
+_The gate writes the list under Verified Features; do not edit it. Rate the modules in a periodic review: `npm run sweep` says how many features passed since the ratings last changed. The notes above are the record of earlier sessions._

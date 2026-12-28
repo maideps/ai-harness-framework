@@ -46,6 +46,7 @@ const SHAPE_QUESTION_LINES = [
   /4\. What must not change\?/,
   /5\. How will it be verified/,
   /6\. What does it depend on/,
+  /7\. Will a user see the change/,
 ];
 
 test("shape: lists the features, decisions and files an idea's words appear in, and the fixed questions, writing nothing (feat-068)", () => {
