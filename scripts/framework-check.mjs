@@ -276,7 +276,7 @@ function replaceGeneratedProgress(content, progressFile) {
   const prefix = content.slice(0, start + generatedProgressStart.length);
   const suffix = content.slice(end);
   // The file's own line endings: mixed ones made git report an unchanged dashboard as modified.
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const eol = content.match(/\r?\n/)?.[0] ?? "\n";
   return [prefix, ...normalizeEol(generatedProgressContent()).split("\n"), suffix].join(eol);
 }
 
@@ -1019,7 +1019,7 @@ function ensureSkills() {
     if (!existsSync(skillFile)) {
       fail(`skill ${dir.name} is missing SKILL.md`);
     }
-    const contents = readText(skillFile);
+    const contents = normalizeEol(readText(skillFile));
     const frontmatter = contents.match(/^---\n([\s\S]*?)\n---/);
     if (!frontmatter) {
       fail(`skill ${dir.name} SKILL.md is missing YAML frontmatter`);
