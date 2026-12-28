@@ -106,6 +106,8 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 
 - 2026-12-22 (session 131, feat-079, D-082): The verification runner and stack detection separate graph integrity from required product tests and e2e. Runner and detection B (custom tools still need reliable results), adoption matrix, self-tests and architecture rules A (missing, empty, skipped, failing, corrected and chained suites), guidance and templates B (cross-component requirements rely on explicit declarations). Verified on 563acca with 85.63% coverage.
 
+- 2026-12-22 (session 132, feat-080, D-083): AGENTS.md is a short contract, and lint checks its mandatory safeguards, its routes to commands and skills, and that what it names exists. Runner B (safeguards are matched by wording, so a rewrite must update its pattern), self-tests A (each safeguard removed in turn, broken and valid references, help against Makefile and package.json), AGENTS.md, guides, write-skill and README A. Passed its fresh-context review (10 findings, all fixed). Verified on 55cb320 with 86.54% coverage.
+
 ---
 
 _Update this document at session close for modules touched in the session._

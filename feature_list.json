@@ -2083,6 +2083,36 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-080",
+      "name": "Short AGENTS.md with details on demand",
+      "behavior": "AGENTS.md keeps what every session needs: the startup steps, human approval of scope, WIP=1, clarify before activate, the declared behavior as the spec, independent review, the eight MUST rules with their enforced-by tags, the layer order, the autonomy limits, state files, escalation and the end of session. Step-by-step detail loads from the skills. It names every shipped skill, grouped by moment, without repeating descriptions, and tells an agent that does not already list them to run npm run skill. It points to npm run help and the generated docs/HARNESS.md instead of listing commands, and npm run help describes every harness command. The session brief replaces the separate read of .harness/autonomy.json. In any repository, lint fails when AGENTS.md lacks the route to the commands or to npm run skill, leaves out a shipped skill, or names a command, skill or file that does not exist; a path the harness creates later does not fail in a new project. In the framework repository, lint also fails when a mandatory safeguard is missing. startupTokenBudget becomes the new measurement plus 20%, rounded up to the next 500. No command, skill, gate or CI step is removed. This replaces feat-070's rule that AGENTS.md repeats each skill description.",
+      "verification": "Lint tests, one per case: each mandatory safeguard removed in turn, a missing command route, a missing shipped skill, an unknown skill, and a nonexistent npm script, make target and file each fail naming the problem. The shipped AGENTS.md passes here and in a fresh create-harness project. A test checks npm run help against the Makefile and package.json. Startup cost is compared before and after on the same base, here and in a fresh project, including mandatory reads context-cost leaves out and the size of the skills a feature cycle loads, which must not grow to compensate. Estimates and real usage are reported apart, with no paid trial. ./init.sh completes in both. The feat-078 and feat-079 tests pass unchanged. npm run check -- --full and verify-feature pass.",
+      "dependencies": [
+        "feat-048",
+        "feat-070",
+        "feat-077",
+        "feat-079"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "required": true,
+          "repair": "Connect product tests in package.json or install the stack's test tool, then rerun npm run test."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
