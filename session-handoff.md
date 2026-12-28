@@ -2,32 +2,30 @@
 
 ## Current Objective
 
-- The phase 0 baseline and feat-077 (phase 2A) are complete. No feature is active.
-- The next approved change is phase 1A. Start in a fresh context on a separate branch.
+- Phase 1A (feat-078) passed on the local branch codex/feat-078-scripts-only, based on the phase 2A closeout at 333e363. No feature is active.
 
 ## Completed This Session
 
-- Startup always reads project standards. Architecture, product and README are read when needed.
-- The cost estimate counts standards even when missing (zero). See progress/129-2026-12-21.md for baseline scenarios and the before/after comparison.
+- After create-harness, use the framework checkout’s harness-upgrade with --scripts-only --dry-run, then --scripts-only. It adds missing npm scripts and Make targets, keeps existing commands and skips the full upgrade.
+- The README and both usage guides distinguish this from --apply-scripts. The phase 0 reproduction with compact and indented package.json preserved both manuals in temporary projects.
 
 ## Verification Evidence
 
-- Independent review found no issues. The gate recorded bound evidence on 8ef54af. The runtime suite passed 428 tests and skipped three. Coverage was 85.51%.
-- The adoption matrix ran. Ruff, Go and Rust tooling was unavailable. The optional multi-repo layer was inactive.
+- Independent review found BOM handling and command path issues. Both were fixed in 75382c7. The gate bound its evidence and trail to that commit. See progress/130-2026-12-22.md for the full results and skipped checks.
 
 ## Files Changed
 
-- AGENTS.md, README.md, both usage guides, scripts/framework-check.mjs, guidance and cost self-tests, the review, evidence, quality notes and progress.
+- Upgrade CLI, self-tests, architecture rules, installation guides, adopt skill, README and feature records.
 
 ## Decisions Made
 
-- Preserve the existing budget, gates and CI. No new architecture decision.
+- The two upgrade modes are mutually exclusive. Commands alone never migrate check. Backups cover only command files that will change.
 
 ## Blockers / Risks
 
-- In an existing project, --apply-scripts still runs a full upgrade that can replace custom agent manuals. A default product test layer can pass without product tests connected. Both were reproduced on 2ca1c15.
-- Do not upgrade ai-agentops during its five-feature trial. See its docs/harness-trial.md.
+- Full upgrades can still overwrite custom manuals. Existing Make includes and unrecognized package formatting can require manual additions.
+- Make was unavailable. The tests checked Makefile contents. Do not modify ai-agentops during its trial.
 
 ## Recommended Next Step
 
-- The maintainer approved a new declaration for harness-upgrade --scripts-only. Add only missing npm scripts and Make targets. Preserve custom manuals and commands. Verify dry runs, idempotence, compact and formatted package.json. Keep full upgrades distinct. Use the next available feature ID after checking the branch. Phase 1B and phases 2B–2D remain separate proposals.
+- Keep the commits local. Phase 1B and phases 2B–2D need their own approved deliveries in fresh sessions. No publication or merge was requested.

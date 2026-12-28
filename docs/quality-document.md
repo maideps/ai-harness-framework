@@ -102,6 +102,8 @@ Rate each module on a scale of A (excellent) / B (good) / C (acceptable) / D (ne
 
 - 2026-12-21 (session 129, feat-077): AGENTS.md and the usage guides defer task-specific reading. The runner includes project standards in the startup estimate and budget. Runner and self-tests A (missing files, CRLF, rounding, totals and budget boundaries covered). Guidance B (the guide and its template still need synchronized edits).
 
+- 2026-12-22 (session 130, feat-078): harness-upgrade --scripts-only adds missing npm and Make commands independently of CORE refresh. Upgrade CLI B (conservative formatting and Make include fallbacks), self-tests and architecture rules A (preview, preservation, repeat, BOM and command paths), README, adoption guidance and usage guides A. The gate passed on 75382c7 with 85.63% coverage.
+
 ---
 
 _Update this document at session close for modules touched in the session._

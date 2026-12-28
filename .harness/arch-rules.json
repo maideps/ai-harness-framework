@@ -106,6 +106,26 @@
       "what": "A shipped workflow template, or a step create-harness inserts into one, uses an action by a tag or branch (actions/checkout@v4) instead of a full commit SHA.",
       "why": "A tag can be moved, so a moved tag or a compromised third-party action would reach every adopter's CI (#144). This repository's own CI was pinned in #135.",
       "fix": "Pin the action to the commit SHA of a release, with the version as a trailing comment: uses: actions/checkout@<40-hex sha> # v4.4.0."
+    },
+    {
+      "id": "arch-011",
+      "kind": "forbid",
+      "description": "Upgrade script discovery accepts npm files with a UTF-8 BOM",
+      "pattern": "JSON\\.parse\\(readFileSync\\([^;]*[\"']utf8[\"']\\)\\)\\.scripts",
+      "paths": ["scripts/harness-upgrade.mjs"],
+      "what": "Script discovery parses the raw file as JSON.",
+      "why": "A leading BOM accepted by npm and create-harness can silently hide all missing commands.",
+      "fix": "Use readPackageScripts and preserve the prefix when editing package.json."
+    },
+    {
+      "id": "arch-012",
+      "kind": "forbid",
+      "description": "Upgrade hints locate the framework from outside its checkout",
+      "pattern": "(?:Apply|restore) with: node scripts/harness-",
+      "paths": ["scripts/harness-upgrade.mjs"],
+      "what": "A suggested apply or restore command assumes the current directory contains the framework.",
+      "why": "The Quick Start runs the tool from the parent of the checkout, where scripts/ can be absent or belong to another project.",
+      "fix": "Resolve the command with scriptPath using the running framework's location."
     }
   ]
 }

@@ -1,0 +1,31 @@
+{
+  "state": "passing",
+  "evidence": "{\"summary\":\"All verification layers passed via node scripts/framework-check.mjs verify-feature (SKIP reported in: Layer 2: Runtime tests, Layer 3: System confirmation)\",\"timestamp\":\"2026-12-22T14:45:39.833Z\",\"commit\":\"75382c7\",\"dirty\":false,\"bound\":true,\"checksHash\":\"5b6d18fc70f76085\",\"layers\":[{\"label\":\"Layer 1: Static checks\",\"cmd\":\"npm run lint\",\"result\":\"PASS\",\"skipReported\":false,\"durationMs\":2829,\"log\":\".harness/logs/feat-078/01-layer-1-static-checks.log\"},{\"label\":\"Layer 2: Runtime tests\",\"cmd\":\"npm run test\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":170019,\"log\":\".harness/logs/feat-078/02-layer-2-runtime-tests.log\"},{\"label\":\"Layer 3: System confirmation\",\"cmd\":\"npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality\",\"result\":\"PASS\",\"skipReported\":true,\"durationMs\":478676,\"log\":\".harness/logs/feat-078/03-layer-3-system-confirmation.log\"}],\"review\":{\"file\":\".harness/reviews/feat-078.md\",\"reviewer\":\"subagent\"}}",
+  "clarifications": [
+    {
+      "question": "What counts as missing?",
+      "answer": "Use missingHarnessScripts and missingMakeTargets. Only absent names qualify. A missing check-full may be added, but an existing check is never migrated in this mode.",
+      "source": "scripts/harness-upgrade.mjs"
+    },
+    {
+      "question": "Which inputs and safeguards apply?",
+      "answer": "Handle compact and indented package.json, including a missing scripts object. Keep the existing safeguards for Make includes and files that cannot be edited without changing existing content. Back up only files to edit, never on a preview or repeat with no changes.",
+      "source": "DECISIONS.md"
+    },
+    {
+      "question": "How are the operations kept separate?",
+      "answer": "Reject combining --scripts-only and --apply-scripts before writing. Require an adopted directory and a readable manifest as for a full upgrade.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "Which files can change?",
+      "answer": "Only package.json and Makefile for additions, plus their upgrade backup. No CORE refresh, manifest edits, wrapper generation or migrations. Document the two paths in README and both usage guides.",
+      "source": "feature_list.json"
+    },
+    {
+      "question": "How is the result checked?",
+      "answer": "Use CLI tests with temporary adopters, tree comparisons, dry run and repeat runs, then run the full verification layers. Keep full upgrade tests in place.",
+      "source": "feature_list.json"
+    }
+  ]
+}

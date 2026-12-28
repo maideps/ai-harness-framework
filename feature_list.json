@@ -2028,6 +2028,32 @@
           "repair": "Resolve cross-layer issues and rerun full verification."
         }
       ]
+    },
+    {
+      "id": "feat-078",
+      "name": "Add missing harness commands without a full upgrade",
+      "behavior": "After adoption, harness-upgrade <dir> --scripts-only adds only missing harness npm scripts and Make targets to the project's package.json and Makefile. It preserves existing commands, including check, and leaves AGENTS.md, CLAUDE.md and the rest of the installation alone. It supports compact and indented package.json. --dry-run previews the additions without writing anything. Repeating the operation adds nothing. This is separate from a full upgrade with --apply-scripts. The README and installation guides recommend the safe path and explain what a full upgrade can overwrite.",
+      "verification": "CLI tests on temporary adopters with compact and indented package.json compare AGENTS.md, CLAUDE.md, custom commands and other files before and after --scripts-only, check the missing npm scripts and Make targets, compare the --dry-run plan with the real additions and repeat the operation. Test separation from --apply-scripts and run the existing full upgrade tests. Check README and both usage guides against the CLI. Run npm run check and verify-feature.",
+      "dependencies": [
+        "feat-074"
+      ],
+      "layers": [
+        {
+          "label": "Layer 1: Static checks",
+          "cmd": "npm run lint",
+          "repair": "Fix static-analysis issues and rerun the layer command."
+        },
+        {
+          "label": "Layer 2: Runtime tests",
+          "cmd": "npm run test",
+          "repair": "Fix failing tests and rerun the layer command."
+        },
+        {
+          "label": "Layer 3: System confirmation",
+          "cmd": "npm run check-arch && npm run typecheck && npm run build && npm run e2e && npm run verify-all && npm run quality",
+          "repair": "Resolve cross-layer issues and rerun full verification."
+        }
+      ]
     }
   ]
 }
