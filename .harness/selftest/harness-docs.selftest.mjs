@@ -98,6 +98,19 @@ test("command-surface lint accepts a linked, current reference", () => {
   }
 });
 
+test("command-surface lint accepts a reference and a Makefile checked out with CRLF", () => {
+  const root = commandSurfaceFixture();
+  try {
+    for (const file of ["docs/HARNESS.md", "Makefile"]) {
+      write(root, file, readFileSync(path.join(root, file), "utf8").replace(/\r?\n/g, "\r\n"));
+    }
+    const result = run(root, RUNNER, ["lint:command-surfaces"]);
+    assert.equal(result.exit, 0, result.output);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("command-surface lint requires the README link even without a Command Targets heading", () => {
   const root = commandSurfaceFixture();
   try {

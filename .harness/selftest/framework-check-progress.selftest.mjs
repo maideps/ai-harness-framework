@@ -309,6 +309,22 @@ test("lint:progress-log: fails when the state shards change without regenerating
   }
 });
 
+test("lint:progress-log: a dashboard checked out with CRLF is current, and a stale one still fails", () => {
+  const root = progressFixture([{ number: 1, date: "2026-10-01" }], [{ id: "feat-001", name: "First", state: "planned" }]);
+  try {
+    const crlf = readFileSync(path.join(root, "PROGRESS.md"), "utf8").replace(/\n/g, "\r\n");
+    write(root, "PROGRESS.md", crlf);
+    const current = run(root, "lint:progress-log");
+    assert.equal(current.exit, 0, current.output);
+    run(root, "progress-update");
+    assert.equal(readFileSync(path.join(root, "PROGRESS.md"), "utf8"), crlf, "progress-update keeps the line endings");
+    write(root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "new evidence" }, null, 2)}\n`);
+    assert.match(run(root, "lint:progress-log").stderr, /is out of date/);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("progress-update: regenerates feature state and session index from their sources", () => {
   const root = progressFixture([
     { number: 1, date: "2026-10-01" },
