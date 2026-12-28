@@ -10,6 +10,7 @@ import {
   detectPackageManager,
   getInstallCommand,
   getVerifyChain,
+  productTest,
   resolveLayer,
   resolveQualityPreset,
 } from "../../scripts/stack-detect.mjs";
@@ -226,6 +227,25 @@ test("PY_COMPILE_EXCLUDE matches both path separators", () => {
   assert.ok(re.test("C:\\project\\node_modules\\pkg.py"), "Windows separator");
   assert.ok(re.test("C:\\project\\.venv\\lib\\x.py"), "Windows .venv");
   assert.ok(!re.test("/project/src/main.py"), "product code is not excluded");
+});
+
+test("productTest: only a product command counts after the harness check (feat-079)", () => {
+  const root = fixture({});
+  const wrapper = "node scripts/framework-check.mjs test";
+  try {
+    for (const [script, expected] of [
+      [wrapper, ""],
+      [wrapper + " && " + wrapper, ""],
+      ['node "./scripts/framework-check.mjs" test', ""],
+      [wrapper + " && vitest run", "vitest run"],
+      ["node --test", "node --test"],
+    ]) {
+      writeFileSync(path.join(root, "package.json"), "\uFEFF" + JSON.stringify({ scripts: { test: script } }));
+      assert.equal(productTest(root).cmd, expected, script);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("resolveLayer: node layers come from package.json scripts, missing ones SKIP", () => {

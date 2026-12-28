@@ -126,6 +126,36 @@
       "what": "A suggested apply or restore command assumes the current directory contains the framework.",
       "why": "The Quick Start runs the tool from the parent of the checkout, where scripts/ can be absent or belong to another project.",
       "fix": "Resolve the command with scriptPath using the running framework's location."
+    },
+    {
+      "id": "arch-013",
+      "kind": "forbid",
+      "description": "Zero-pass detection works through npm aliases and Node options",
+      "pattern": "\\bemptySuite\\s*=.*--test\\b",
+      "paths": ["scripts/framework-check.mjs"],
+      "what": "Empty-suite detection requires a literal test flag in the command.",
+      "why": "A required suite can run behind an alias, report zero passes and exit successfully.",
+      "fix": "Read the test reporter summary independently of the command spelling."
+    },
+    {
+      "id": "arch-014",
+      "kind": "forbid",
+      "description": "End-to-end evidence distinguishes the harness wrapper from the product suite",
+      "pattern": "productCommand\\s*=.*resolveLayer\\([\"']node[\"'],\\s*[\"']e2e[\"']",
+      "paths": ["scripts/framework-check.mjs"],
+      "what": "The gate uses the raw e2e script as the product command.",
+      "why": "An adopter can chain the suite after the harness wrapper. The wrapper alone cannot decide that suite's result.",
+      "fix": "Resolve the chained product command with productTest and let npm run it once."
+    },
+    {
+      "id": "arch-015",
+      "kind": "forbid",
+      "description": "The stack runner can inspect pytest results before reporting success",
+      "pattern": "execSync\\(cmd,\\s*\\{\\s*stdio:\\s*[\"']inherit[\"']",
+      "paths": ["scripts/framework-check.mjs"],
+      "what": "The stack runner unconditionally forwards stdout without reading the test report.",
+      "why": "pytest exits successfully even when all tests were skipped.",
+      "fix": "Capture and replay pytest output and check the summary before reporting a pass."
     }
   ]
 }

@@ -98,7 +98,8 @@ function addProduct(root, stack) {
       write("src/app.js", "module.exports = { ok: true };\n");
       const pkgPath = path.join(root, "package.json");
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-      pkg.scripts["app:test"] = "node -e \"require('./src/app.js'); console.log('product tests ok')\"";
+      write("src/app.test.cjs", "require('node:test')('app is ready', () => require('node:assert/strict').equal(require('./app.js').ok, true));\n");
+      pkg.scripts.test += " && node --test src/app.test.cjs";
       writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
       setProductRoots(["src/"]);
       break;
@@ -112,12 +113,13 @@ function addProduct(root, stack) {
     case "go": {
       write("go.mod", "module adopt-fixture\n\ngo 1.21\n");
       write("main.go", "package main\n\nfunc main() {}\n");
-      setProductRoots(["main.go"]);
+      write("main_test.go", 'package main\n\nimport "testing"\n\nfunc TestStart(t *testing.T) { main() }\n');
+      setProductRoots(["main.go", "main_test.go"]);
       break;
     }
     case "rust": {
       write("Cargo.toml", "[package]\nname = \"adopt-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
-      write("src/main.rs", "fn main() {}\n");
+      write("src/main.rs", "fn main() {}\n\n#[test]\nfn starts() { main(); }\n");
       setProductRoots(["src/"]);
       break;
     }
@@ -135,7 +137,7 @@ function writeSettledReview(root, featureId) {
   writeFileSync(path.join(root, ".harness", "reviews", `${featureId}.md`), SETTLED_REVIEW, "utf8");
 }
 
-function fillFeatureList(root) {
+function fillFeatureList(root, bootstrap) {
   const feature = {
     id: "feat-001",
     name: "Adoption Smoke Feature",
@@ -144,7 +146,7 @@ function fillFeatureList(root) {
     dependencies: [],
     layers: [
       { label: "Layer 1: Static checks", cmd: "npm run lint", repair: "Fix static-analysis issues and rerun the layer command." },
-      { label: "Layer 2: Runtime tests", cmd: "npm run test", repair: "Fix failing tests and rerun the layer command." },
+      { label: "Layer 2: Runtime tests", cmd: "npm run test", required: !bootstrap, repair: "Fix failing tests and rerun the layer command." },
       { label: "Layer 3: System confirmation", cmd: "npm run check", repair: "Resolve remaining issues and rerun full verification." },
     ],
   };
@@ -187,20 +189,27 @@ function runCell(stack) {
   let root = "";
   try {
     root = buildAdopter("matrix", stack);
-    fillFeatureList(root);
+    fillFeatureList(root, stack === "none");
     writeSettledReview(root, "feat-001");
     const progress = spawnRunner(root, ["progress-update"]);
     const checkArch = spawnRunner(root, ["check-arch"]);
     const lint = progress.exit === 0 ? spawnRunner(root, ["run-layer", "lint"]) : progress;
     const test = spawnRunner(root, ["run-layer", "test"]);
     const featureCycle = spawnRunner(root, ["verify-feature", "feat-001"]);
-    const skips = [...skipLines(lint.output), ...skipLines(test.output)];
+    const testSkips = skipLines(test.output);
+    const skips = [...skipLines(lint.output), ...testSkips];
+    // With no toolchain, the runtime check must block the product feature. This is
+    // still a successful test of the gate, never a successful product verification.
+    const blocked = stack !== "none" && stack !== "node" && testSkips.length > 0
+      && featureCycle.exit === 1 && featureCycle.output.includes("[FAIL] Layer 2: Runtime tests")
+      && !existsSync(path.join(root, ".harness/state/feat-001.json"));
     return {
       stack,
       checkArch: checkArch.exit,
       lint: lint.exit,
       test: test.exit,
-      featureCycle: featureCycle.exit,
+      featureCycle: blocked ? "blocked (missing test tool)" : featureCycle.exit,
+      blocked,
       skips,
       featureCycleOutput: featureCycle.output,
     };
@@ -523,7 +532,7 @@ function main() {
       result.checkArch === 0 &&
       result.lint === 0 &&
       result.test === 0 &&
-      result.featureCycle === 0;
+      (result.featureCycle === 0 || result.blocked);
     if (!ok) failures += 1;
     console.log(
       `  [${ok ? "PASS" : "FAIL"}] ${stack}: check-arch=${result.checkArch} lint=${result.lint} test=${result.test} feature-cycle=${result.featureCycle}`,
@@ -531,7 +540,7 @@ function main() {
     for (const skip of result.skips) {
       console.log(`         ${skip}`);
     }
-    if (result.featureCycle !== 0) {
+    if (!ok) {
       console.log(result.featureCycleOutput
         .split(/\r?\n/)
         .slice(-8)

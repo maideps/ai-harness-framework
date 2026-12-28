@@ -258,6 +258,13 @@ test("run-layer: a python test layer whose pytest collects no tests reports SKIP
     assert.equal(result.exit, 0, result.output);
     assert.match(result.stdout, /\[SKIP\] Layer 2: Runtime Tests: pytest collected no tests \(uv run python -m pytest -q\)/);
     assert.doesNotMatch(result.stdout, /\[PASS\]/);
+    for (const [summary, verdict] of [["1 skipped", "SKIP"], ["1 passed, 1 skipped", "PASS"]]) {
+      const windows = process.platform === "win32";
+      writeFileSync(path.join(bin, windows ? "uv.cmd" : "uv"), (windows ? "@echo off\r\n" : "#!/bin/sh\n") + `echo ${summary} in 0.01s\n`);
+      const reported = run(root, "run-layer", ["test"], { [pathKey]: `${bin}${path.delimiter}${process.env[pathKey] ?? ""}` });
+      assert.equal(reported.exit, 0, reported.output);
+      assert.ok(reported.stdout.includes(`[${verdict}] Layer 2`), reported.output);
+    }
   } finally {
     cleanup(root);
     cleanup(bin);

@@ -26,6 +26,8 @@ The harness runs your tests and makes their results count — SKIP is never PASS
 
    Other stacks: `ruff check` + `mypy` and `pytest` (Python), `go vet` and `go test ./...` (Go), `cargo clippy` and `cargo test` (Rust). Until `e2e` runs real tests it reports SKIP, and SKIP is not verified: wire it before any feature that crosses components.
 
+   The graph and WIP check has its own result. A fresh project can start with product tests in SKIP. A code feature needs a running product suite in Layer 2, even when you add a separate acceptance test. For a cross-component change include `--layer "Required e2e=npm run e2e"` in `add-feature` so a passing build cannot mask a missing e2e.
+
 2. **Write the feature's behavior so it can be checked.** "`cartTotal()` applies a 10% discount above $100", not "improve the cart". The declared `behavior` in `feature_list.json` is the spec.
 
 3. **Write the acceptance test first and see it fail**, then declare it as the feature's own layer so the gate checks exactly that behavior:
