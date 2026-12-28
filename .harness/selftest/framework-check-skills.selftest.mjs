@@ -195,6 +195,17 @@ test("lint: AGENTS.md must tell agents to load skills with npm run skill (feat-0
 
 // ---- feat-070 (D-077): skill descriptions say when to use each skill ------------
 
+test("lint: a skill checked out with CRLF has its frontmatter read", () => {
+  const root = fixture();
+  try {
+    write(root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Use when testing.\n---\n# Alpha\n\n## When to Use\n\n- Always\n".replace(/\n/g, "\r\n"));
+    const result = run(root, "lint:skills");
+    assert.equal(result.exit, 0, result.output);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("lint: a skill description must contain the word when; one that has it passes (feat-070)", () => {
   const root = fixture();
   try {

@@ -309,6 +309,51 @@ test("lint:progress-log: fails when the state shards change without regenerating
   }
 });
 
+test("lint:progress-log: a dashboard checked out with CRLF is current, and a stale one still fails", () => {
+  const root = progressFixture([{ number: 1, date: "2026-10-01" }], [{ id: "feat-001", name: "First", state: "planned" }]);
+  try {
+    const crlf = readFileSync(path.join(root, "PROGRESS.md"), "utf8").replace(/\n/g, "\r\n");
+    write(root, "PROGRESS.md", crlf);
+    const current = run(root, "lint:progress-log");
+    assert.equal(current.exit, 0, current.output);
+    write(root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "new evidence" }, null, 2)}\n`);
+    assert.match(run(root, "lint:progress-log").stderr, /is out of date/);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("progress-update: the dashboard keeps the line endings the file starts with", () => {
+  const root = progressFixture([{ number: 1, date: "2026-10-01" }], [{ id: "feat-001", name: "First", state: "planned" }]);
+  const dashboard = () => readFileSync(path.join(root, "PROGRESS.md"), "utf8");
+  const update = () => {
+    const result = run(root, "progress-update");
+    assert.equal(result.exit, 0, result.output);
+    return dashboard();
+  };
+  try {
+    const lf = dashboard();
+    const crlf = lf.replace(/\n/g, "\r\n");
+    write(root, "PROGRESS.md", crlf);
+    assert.equal(update(), crlf, "a current CRLF file is not rewritten");
+    // Older versions wrote the generated block with LF into a CRLF file.
+    const [before, rest] = lf.split("<!-- BEGIN GENERATED PROGRESS -->");
+    write(root, "PROGRESS.md", `${before.replace(/\n/g, "\r\n")}<!-- BEGIN GENERATED PROGRESS -->${rest}`);
+    assert.equal(run(root, "lint:progress-log").exit, 0, "a mixed file is current");
+    assert.doesNotMatch(update().split("<!-- END GENERATED PROGRESS -->")[0], /[^\r]\n/, "its block becomes CRLF");
+    write(root, "PROGRESS.md", crlf);
+    write(root, ".harness/state/feat-001.json", `${JSON.stringify({ state: "passing", evidence: "new evidence" }, null, 2)}\n`);
+    const refreshed = update();
+    assert.match(refreshed, /new evidence/);
+    assert.doesNotMatch(refreshed, /[^\r]\n/, "a stale CRLF file stays CRLF");
+    const stray = refreshed.replace(/\r\n/g, "\n").replace(/\n$/, "\r\n");
+    write(root, "PROGRESS.md", stray);
+    assert.equal(update(), stray, "one stray CRLF does not convert an LF file");
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("progress-update: regenerates feature state and session index from their sources", () => {
   const root = progressFixture([
     { number: 1, date: "2026-10-01" },

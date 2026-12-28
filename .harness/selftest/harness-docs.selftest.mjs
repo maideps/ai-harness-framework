@@ -87,12 +87,41 @@ test("generateHarnessDocs reads a package.json with a UTF-8 BOM", () => {
   }
 });
 
+test("generateHarnessDocs keeps the line endings of an existing reference", () => {
+  const root = fixture();
+  const reference = () => readFileSync(path.join(root, "docs", "HARNESS.md"), "utf8");
+  try {
+    write(root, "Makefile", "check:\n\t@echo ok\n");
+    write(root, "package.json", JSON.stringify({ scripts: { check: "echo ok" } }));
+    generateHarnessDocs(root);
+    const crlf = reference().replace(/\n/g, "\r\n");
+    write(root, "docs/HARNESS.md", crlf);
+    generateHarnessDocs(root);
+    assert.equal(reference(), crlf);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("command-surface lint accepts a linked, current reference", () => {
   const root = commandSurfaceFixture();
   try {
     const result = run(root, RUNNER, ["lint:command-surfaces"]);
     assert.equal(result.exit, 0, result.output);
     assert.match(result.output, /README links to the current command reference/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("command-surface lint accepts a reference and a Makefile checked out with CRLF", () => {
+  const root = commandSurfaceFixture();
+  try {
+    for (const file of ["docs/HARNESS.md", "Makefile"]) {
+      write(root, file, readFileSync(path.join(root, file), "utf8").replace(/\r?\n/g, "\r\n"));
+    }
+    const result = run(root, RUNNER, ["lint:command-surfaces"]);
+    assert.equal(result.exit, 0, result.output);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

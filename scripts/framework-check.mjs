@@ -275,7 +275,9 @@ function replaceGeneratedProgress(content, progressFile) {
   }
   const prefix = content.slice(0, start + generatedProgressStart.length);
   const suffix = content.slice(end);
-  return `${prefix}\n${generatedProgressContent()}\n${suffix}`;
+  // The file's own line endings: mixed ones made git report an unchanged dashboard as modified.
+  const eol = content.match(/\r?\n/)?.[0] ?? "\n";
+  return [prefix, ...normalizeEol(generatedProgressContent()).split("\n"), suffix].join(eol);
 }
 
 // The skeleton of a session note: the exact heading lint requires, and the sections every note
@@ -510,7 +512,8 @@ function ensureProgressLog() {
   const sessions = progressSessions();
   const current = readText(progressFile);
   const expected = replaceGeneratedProgress(current, progressFile);
-  if (current !== expected) {
+  // A checkout that writes CRLF (Git for Windows, no .gitattributes) is not a stale dashboard.
+  if (normalizeEol(current) !== normalizeEol(expected)) {
     fail(`${progressFile} is out of date; run "node scripts/framework-check.mjs progress-update"`);
   }
   pass(`Progress dashboard is current (${sessions.length} session${sessions.length === 1 ? "" : "s"})`);
@@ -1016,7 +1019,7 @@ function ensureSkills() {
     if (!existsSync(skillFile)) {
       fail(`skill ${dir.name} is missing SKILL.md`);
     }
-    const contents = readText(skillFile);
+    const contents = normalizeEol(readText(skillFile));
     const frontmatter = contents.match(/^---\n([\s\S]*?)\n---/);
     if (!frontmatter) {
       fail(`skill ${dir.name} SKILL.md is missing YAML frontmatter`);
@@ -1730,7 +1733,7 @@ function ensureCommandSurfaces() {
     fail("docs/HARNESS.md is missing — run npm run harness-docs");
   }
   const expectedDocs = renderHarnessDocs(readText("Makefile"), readJson("package.json"));
-  if (readText("docs/HARNESS.md") !== expectedDocs) {
+  if (normalizeEol(readText("docs/HARNESS.md")) !== normalizeEol(expectedDocs)) {
     fail("docs/HARNESS.md is out of date — run npm run harness-docs");
   }
   const agents = agentsText();

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,7 +39,9 @@ export function generateHarnessDocs(root = process.cwd()) {
   const outputPath = path.join(root, "docs", "HARNESS.md");
   mkdirSync(path.dirname(outputPath), { recursive: true });
   const content = renderHarnessDocs(makefile, packageJson);
-  writeFileSync(outputPath, content, "utf8");
+  // An existing file keeps its line endings: LF over a CRLF checkout showed as a change in git.
+  const eol = (existsSync(outputPath) && readFileSync(outputPath, "utf8").match(/\r?\n/)?.[0]) || "\n";
+  writeFileSync(outputPath, content.replace(/\n/g, eol), "utf8");
   return content;
 }
 
